@@ -183,7 +183,7 @@ it.each([
           host.chatQueue.map(({ id, sendPaused: paused }) => ({ id, sendPaused: paused })),
         ).toEqual(ids.map((id) => ({ id, sendPaused: id === liveId ? undefined : sendPaused })));
         expect(published).toHaveBeenCalledTimes(batchPublications);
-        expect(projectedReads).toHaveBeenCalledOnce();
+        expect(projectedReads).toHaveBeenCalledTimes(stored ? 2 : 1);
       }
       published.mockClear();
       expect(setChatQueuePaused(host, true)).toBe(true);

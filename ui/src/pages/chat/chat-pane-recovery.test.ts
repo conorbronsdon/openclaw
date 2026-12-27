@@ -3,7 +3,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createDeferred } from "../../../../test/helpers/promise.js";
 import type { GatewaySessionRow, SessionsListResult } from "../../api/types.ts";
-import { captureChatOutboxAdmission } from "../../lib/chat/outbox-store.ts";
+import { readStoredChatOutboxResult } from "../../lib/chat/outbox-store-projection.ts";
+import {
+  captureChatOutboxAdmission,
+  storageTargetForComposer,
+} from "../../lib/chat/outbox-store.ts";
 import { createSessionsListResult } from "../../test-helpers/chat-model.ts";
 import { createTestGatewayClient } from "../../test-helpers/gateway-client.ts";
 import { gatewayEventFrame } from "../../test-helpers/gateway-frames.test-support.ts";
@@ -11,12 +15,20 @@ import { createStorageMock } from "../../test-helpers/storage.ts";
 import { getChatHistoryLoadState } from "./chat-history-state.ts";
 import { loadChatHistory } from "./chat-history.ts";
 import { expectRequestCounts, makeChatHost, makeRequestMock } from "./chat-host.test-support.ts";
+import { chatOutboxOwner } from "./chat-outbox-owner.ts";
+import { collectChatOutboxes } from "./chat-outbox-scopes.ts";
 import { createTestChatPane } from "./chat-pane.test-support.ts";
+import {
+  parkedChatQueueRows,
+  setChatQueuePaused,
+  unsavedChatQueueRows,
+} from "./chat-queue-pause.ts";
 import { handlePageGatewayEvent } from "./chat-state-events.ts";
 import type { ChatPageHost } from "./chat-state-host.ts";
 import { emitGatewayEvent, renderedTranscript } from "./chat-state.test-support.ts";
 import { untimedMessage } from "./chat-thread-fixtures.test-support.ts";
 import { admitStoredChatComposerQueueItemResult } from "./composer-queue-persistence.ts";
+import { handleAbortChat } from "./run-lifecycle.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -612,4 +624,72 @@ it("keeps a queued send parked after a non-canonical idle publication", async ()
   expect(host.sessions.canonicalListRevision).toBe(0);
   expect(host.chatQueue).toHaveLength(1);
   expect([...calls("chat.history"), ...calls("chat.send")]).toEqual([]);
+});
+
+it("keeps unreadable queued content with its original conversation across pane navigation", async () => {
+  vi.stubGlobal("sessionStorage", createStorageMock());
+  const request = makeRequestMock({
+    "sessions.abort": { status: "aborted" },
+    "chat.history": ({ sessionKey }: { sessionKey: string }) => ({
+      messages: [],
+      sessionInfo: { key: sessionKey, kind: "direct", status: "done", hasActiveRun: false },
+    }),
+  });
+  const { pane, state } = createTestChatPane({ client: createTestGatewayClient(request) });
+  const original = state.sessionKey;
+  const owner = chatOutboxOwner(state);
+  const captured = captureChatOutboxAdmission(state, original);
+  expect(
+    admitStoredChatComposerQueueItemResult(state, captured, {
+      id: "original-queued",
+      text: "Queued for the first conversation",
+      createdAt: 1,
+      sendState: "waiting-idle",
+      routingSessionKey: original,
+    }),
+  ).toBe("admitted");
+  expect(state.chatQueue.map((item) => item.id)).toEqual(["original-queued"]);
+  const refused = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => {
+    throw new DOMException("Storage is full", "QuotaExceededError");
+  });
+  cleanups.push(() => refused.mockRestore());
+  await handleAbortChat(state, { scope: "session" });
+  refused.mockRestore();
+  expect(unsavedChatQueueRows(state)).toEqual(new Set(["original-queued"]));
+  const unreadable = vi.spyOn(sessionStorage, "getItem").mockImplementation(() => {
+    throw new DOMException("Storage is unavailable", "SecurityError");
+  });
+  cleanups.push(() => {
+    unreadable.mockRestore();
+    pane.setPaneSessionKey(original);
+    owner.syncHost(state);
+    setChatQueuePaused(state, false);
+  });
+  window.dispatchEvent(
+    Object.assign(new Event("storage"), {
+      key: storageTargetForComposer(state).key,
+      storageArea: sessionStorage,
+    }),
+  );
+  expect(readStoredChatOutboxResult(state, captured.scope).status).toBe("unavailable");
+  collectChatOutboxes(state);
+  expect(state.chatQueue.map((item) => item.id)).toEqual(["original-queued"]);
+  expect(pane.setPaneSessionKey("agent:main:other-conversation")).toBe(
+    "agent:main:other-conversation",
+  );
+  pane.chatState.composerPersistence.restore();
+  collectChatOutboxes(state);
+  expect(state.chatQueue).toEqual([]);
+  expect(unsavedChatQueueRows(state)?.has("original-queued") ?? false).toBe(false);
+  expect(pane.setPaneSessionKey(original)).toBe(original);
+  pane.chatState.composerPersistence.restore();
+  collectChatOutboxes(state);
+  expect(state.chatQueue.map((item) => item.id)).toEqual(["original-queued"]);
+  expect(parkedChatQueueRows(state)).toEqual(new Set(["original-queued"]));
+  expect(unsavedChatQueueRows(state)).toEqual(new Set(["original-queued"]));
+  unreadable.mockRestore();
+  collectChatOutboxes(state);
+  expect(state.chatQueue.map((item) => item.id)).toEqual(["original-queued"]);
+  expect(unsavedChatQueueRows(state)).toEqual(new Set(["original-queued"]));
+  expect(request.mock.calls.filter(([method]) => method === "chat.send")).toEqual([]);
 });

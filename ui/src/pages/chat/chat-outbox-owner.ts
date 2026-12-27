@@ -296,7 +296,7 @@ class ChatOutboxGatewayOwner {
       }
       return live && live.sendRunId === item.sendRunId
         ? live
-        : pending && pending.sendRunId === item.sendRunId
+        : pending && pending !== item && pending.sendRunId === item.sendRunId
           ? projectChatOutboxItem(item, pending)
           : item;
     });
@@ -322,13 +322,23 @@ class ChatOutboxGatewayOwner {
     const previousQueue = host.chatQueue;
     const scope = resolveStoredUiConversationIdentity(host, host.sessionKey);
     const stored = readStoredChatOutboxResult(host, scope);
+    const state = this.state(host);
+    const scopeKey = storedChatOutboxScopeKey(scope);
     const durable =
       stored.status === "ready"
         ? (stored.outbox?.queue ?? [])
-        : previousQueue.filter((item) => this.state(host).durableSeen.has(item.id));
-    const queue = this.snapshot(host, scope, durable).filter((item) =>
-      chatOutboxItemMatchesPane(host, scope, item),
-    );
+        : (state.byScope.get(scopeKey)?.queue.filter((item) => state.durableSeen.has(item.id)) ??
+          []);
+    const projected = this.snapshot(host, scope, durable);
+    if (stored.status === "ready") {
+      state.byScope.set(scopeKey, {
+        scope,
+        queue: this.volatile.size
+          ? projected.filter((item) => !this.volatile.has(item.id))
+          : projected,
+      });
+    }
+    const queue = projected.filter((item) => chatOutboxItemMatchesPane(host, scope, item));
     if (queue.length || previousQueue.length) {
       replaceChatOutboxQueue(host, queue, options.notify);
     }
@@ -457,7 +467,11 @@ class ChatOutboxGatewayOwner {
     }
   }
   private reconcile(host: Host, state: HostProjection): void {
-    const outboxes = listOutboxes(host);
+    const stored = listStoredChatOutboxesResult(host);
+    if (stored.status !== "ready") {
+      return;
+    }
+    const outboxes = stored.outboxes;
     const durableIds = new Set(outboxes.flatMap((outbox) => outbox.queue.map((item) => item.id)));
     for (const { queue } of state.byScope.values()) {
       for (const item of queue) {
@@ -696,7 +710,7 @@ class ChatOutboxGatewayOwner {
       if (applied) {
         if (next.sendState === "waiting-model") {
           this.keep(host, scope, next);
-        } else {
+        } else if (isActiveLocal(this.state(host), item)) {
           this.change(host, item.id);
         }
         if (live || this.live.get(storedChatOutboxScopeKey(scope))?.has(item.id)) {
