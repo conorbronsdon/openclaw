@@ -7,6 +7,7 @@ import { captureChatOutboxAdmission } from "../../lib/chat/outbox-store.ts";
 import { useMockCleanup } from "../../test-helpers/mock-cleanup.ts";
 import { createStorageMock } from "../../test-helpers/storage.ts";
 import { chatOutboxOwner } from "./chat-outbox-owner.ts";
+import { subscribeChatOutboxQueue } from "./chat-outbox-queue.ts";
 import { loadChatComposerState } from "./composer-draft-storage.ts";
 import {
   admitStoredChatComposerQueueItemResult,
@@ -106,6 +107,9 @@ it.each(["selected", "background"])(
       expectAttention([row.id]);
       setDelivery(row.id, "executing-command");
       expectAttention([]);
+      setDelivery(row.id, "held");
+      expectAttention([row.id]);
+      expect(host.chatQueue).toMatchObject([{ id: row.id, sendState: "held" }]);
       expect(createStoredChatOutboxReader().read(hostFor("owner-b")).sessions).toEqual([]);
       expect(owner.remove(sender, row.id)).not.toBeNull();
       expect(summary.total).toBe(0);
@@ -113,6 +117,51 @@ it.each(["selected", "background"])(
       stop();
       stopOther();
       stopReader();
+    }
+  },
+);
+
+it.each([
+  { count: 1, durable: true },
+  { count: 50, durable: true },
+  { count: 3, durable: false },
+])(
+  "publishes final bulk pause state without redundant work ($count rows, durable=$durable)",
+  ({ count, durable }) => {
+    const host = hostFor();
+    const owner = chatOutboxOwner(host);
+    const ids = Array.from({ length: count }, (_, index) => `queued-${index}`);
+    for (const id of ids) {
+      const row = item(id, "waiting-idle");
+      if (durable) {
+        admit(host, row);
+      } else {
+        owner.keep(host, scope, row, true);
+      }
+    }
+    const stop = owner.subscribe(host);
+    const published = vi.fn();
+    const stopQueue = subscribeChatOutboxQueue(host, published);
+    try {
+      for (const sendPaused of [true, undefined] as const) {
+        published.mockClear();
+        expect(
+          owner.update(
+            host,
+            ids.map((id) => ({
+              id,
+              update: (current: ChatQueueItem) => ({ ...current, sendPaused }),
+            })),
+          ),
+        ).not.toBeNull();
+        expect(
+          host.chatQueue.map(({ id, sendPaused: paused }) => ({ id, sendPaused: paused })),
+        ).toEqual(ids.map((id) => ({ id, sendPaused })));
+        expect(published).toHaveBeenCalledTimes(durable ? 2 : count);
+      }
+    } finally {
+      stopQueue();
+      stop();
     }
   },
 );

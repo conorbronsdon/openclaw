@@ -689,7 +689,9 @@ class ChatOutboxGatewayOwner {
         } else {
           this.change(host, item.id);
         }
-        this.projectLive(host, scope, item.id, live ? next : undefined);
+        if (live || this.live.get(storedChatOutboxScopeKey(scope))?.has(item.id)) {
+          this.projectLive(host, scope, item.id, live ? next : undefined);
+        }
       } else if (live) {
         this.syncHost(host);
       } else {
@@ -699,9 +701,13 @@ class ChatOutboxGatewayOwner {
     if (!applied) {
       return null;
     }
-    return rows.map(({ item, durable, next }) =>
+    const updated = rows.map(({ item, durable, next }) =>
       durable ? next : this.change(host, item.id, () => next),
     );
+    if (durableRows.length) {
+      this.publish(host);
+    }
+    return updated;
   }
   admit(
     host: Host,
