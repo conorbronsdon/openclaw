@@ -18,11 +18,7 @@ import { expectRequestCounts, makeChatHost, makeRequestMock } from "./chat-host.
 import { chatOutboxOwner } from "./chat-outbox-owner.ts";
 import { collectChatOutboxes } from "./chat-outbox-scopes.ts";
 import { createTestChatPane } from "./chat-pane.test-support.ts";
-import {
-  parkedChatQueueRows,
-  setChatQueuePaused,
-  unsavedChatQueueRows,
-} from "./chat-queue-pause.ts";
+import { parkedChatQueueRows, setChatQueuePaused } from "./chat-queue-pause.ts";
 import { handlePageGatewayEvent } from "./chat-state-events.ts";
 import type { ChatPageHost } from "./chat-state-host.ts";
 import { emitGatewayEvent, renderedTranscript } from "./chat-state.test-support.ts";
@@ -655,7 +651,7 @@ it("keeps unreadable queued content with its original conversation across pane n
   cleanups.push(() => refused.mockRestore());
   await handleAbortChat(state, { scope: "session" });
   refused.mockRestore();
-  expect(unsavedChatQueueRows(state)).toEqual(new Set(["original-queued"]));
+  expect(parkedChatQueueRows(state)).toEqual(new Set(["original-queued"]));
   const unreadable = vi.spyOn(sessionStorage, "getItem").mockImplementation(() => {
     throw new DOMException("Storage is unavailable", "SecurityError");
   });
@@ -680,13 +676,11 @@ it("keeps unreadable queued content with its original conversation across pane n
   pane.chatState.composerPersistence.restore();
   collectChatOutboxes(state);
   expect(state.chatQueue).toEqual([]);
-  expect(unsavedChatQueueRows(state)?.has("original-queued") ?? false).toBe(false);
   expect(pane.setPaneSessionKey(original)).toBe(original);
   pane.chatState.composerPersistence.restore();
   collectChatOutboxes(state);
   expect(state.chatQueue.map((item) => item.id)).toEqual(["original-queued"]);
   expect(parkedChatQueueRows(state)).toEqual(new Set(["original-queued"]));
-  expect(unsavedChatQueueRows(state)).toEqual(new Set(["original-queued"]));
   const writes = vi.spyOn(sessionStorage, "setItem");
   cleanups.push(() => writes.mockRestore());
   state.removeQueuedMessage("original-queued");
@@ -696,6 +690,6 @@ it("keeps unreadable queued content with its original conversation across pane n
   unreadable.mockRestore();
   collectChatOutboxes(state);
   expect(state.chatQueue.map((item) => item.id)).toEqual(["original-queued"]);
-  expect(unsavedChatQueueRows(state)).toEqual(new Set(["original-queued"]));
+  expect(parkedChatQueueRows(state)).toEqual(new Set(["original-queued"]));
   expect(request.mock.calls.filter(([method]) => method === "chat.send")).toEqual([]);
 });

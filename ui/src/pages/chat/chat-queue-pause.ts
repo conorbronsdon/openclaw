@@ -92,18 +92,11 @@ export function setChatQueuePaused(host: Host, paused: boolean, scope = paneScop
   return applied;
 }
 
-export function unsavedChatQueueRows(
-  host: Host,
-  scope = paneScope(host),
-): ReadonlySet<string> | undefined {
-  return unpersistedParkedRows.get(pauseKey(host, scope));
-}
-
 export function parkedChatQueueRows(
   host: Host,
   scope = paneScope(host),
 ): ReadonlySet<string> | undefined {
-  const rows = new Set(unsavedChatQueueRows(host, scope));
+  const rows = new Set(unpersistedParkedRows.get(pauseKey(host, scope)));
   for (const item of host.chatQueue ?? []) {
     if (item.sendPaused && chatOutboxItemMatchesPane(host, scope, item)) {
       rows.add(item.id);

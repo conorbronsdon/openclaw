@@ -12,14 +12,11 @@ import {
   storedChatOutboxScopeKey,
   subscribeStoredChatOutboxChanges,
 } from "../../lib/chat/outbox-store.ts";
-import { projectSource } from "../../lib/reactive/projection.ts";
 import { sessionsResult } from "../../lib/sessions/session-capability.test-support.ts";
 import { useFakeClock } from "../../test-helpers/fake-clock.ts";
 import { createTestGatewayClient } from "../../test-helpers/gateway-client.ts";
 import { gatewayRequestError } from "../../test-helpers/gateway-errors.test-support.ts";
 import { gatewayEventFrame } from "../../test-helpers/gateway-frames.test-support.ts";
-import { mountSolid } from "../../test-helpers/mount-solid.ts";
-import { flush } from "../../test-helpers/solid-settle.ts";
 import { createStorageMock } from "../../test-helpers/storage.ts";
 import { waitForFast } from "../../test-helpers/wait-for.ts";
 import {
@@ -35,7 +32,6 @@ import {
   scheduleStoredChatOutboxDrain,
 } from "./chat-outbox-drain.ts";
 import { chatOutboxOwner } from "./chat-outbox-owner.ts";
-import { subscribeChatOutboxQueue } from "./chat-outbox-queue.ts";
 import {
   admitHostQueueItems,
   createQueuedLocalCommand,
@@ -44,11 +40,7 @@ import {
 import { admitAndSubscribe } from "./chat-outbox-subscription.test-support.ts";
 import { dismissChatError } from "./chat-pane-state.ts";
 import { shouldRenderQueuedSendInThread } from "./chat-progress.ts";
-import {
-  parkedChatQueueRows,
-  setChatQueuePaused,
-  unsavedChatQueueRows,
-} from "./chat-queue-pause.ts";
+import { parkedChatQueueRows, setChatQueuePaused } from "./chat-queue-pause.ts";
 import { markQueuedChatSendsWaitingForReconnect } from "./chat-queue-reconnect.ts";
 import {
   keepVolatileQueuedMessage,
@@ -85,13 +77,12 @@ import {
   patchChatSessionSettings,
 } from "./chat-settings-patches.ts";
 import { queued } from "./chat-thread-fixtures.test-support.ts";
-import { renderChatQueueSolid } from "./components/chat-composer-queue.tsx";
 import {
   admitStoredChatComposerQueueItemResult,
   updateStoredChatComposerQueueItems,
 } from "./composer-queue-persistence.ts";
 import { useChatSendBrowserFixture } from "./outbox-browser.test-support.ts";
-import { handleAbortChat, replayPendingChatAbort } from "./run-lifecycle.ts";
+import { handleAbortChat } from "./run-lifecycle.ts";
 
 useChatSendBrowserFixture();
 
@@ -102,48 +93,6 @@ const ack = (status: string) => (params: unknown) => ({
   runId: requireRecord(params, "send").idempotencyKey,
   status,
 });
-
-function observeQueueWarning(host: ReturnType<typeof makeChatHost>) {
-  const view = mountSolid(() => {
-    const queue = projectSource(host, {
-      read: (state) => state.chatQueue,
-      subscribe: subscribeChatOutboxQueue,
-      equality: "revision",
-    });
-    const errors = projectSource(host, {
-      read: (state) => state.readErrors(),
-      subscribe: (state, notify) => state.subscribeErrors(notify),
-      equality: "revision",
-    });
-    const rows = () => {
-      errors.read();
-      return queue.read();
-    };
-    return renderChatQueueSolid({
-      get queue() {
-        return rows();
-      },
-      get pausedQueueIds() {
-        rows();
-        return parkedChatQueueRows(host);
-      },
-      get unsavedPausedQueueIds() {
-        return rows().length ? unsavedChatQueueRows(host) : undefined;
-      },
-      onQueueRemove: (id) => {
-        removeQueuedMessage(host, id);
-      },
-      onQueueResume: () => resumeChatQueue(host),
-    });
-  });
-  return Object.assign(
-    () => {
-      flush();
-      return view.container.querySelector(".chat-queue__paused-warning")?.textContent ?? null;
-    },
-    { container: view.container },
-  );
-}
 
 async function saveOffline(leaf: string | null | undefined, ...messages: string[]) {
   const prior = makeChatHost({
@@ -1860,155 +1809,41 @@ it.each(["idle", "active"] as const)(
   },
 );
 
-it.each([
-  { state: "connected", outcome: "navigated", repetition: "none" },
-  { state: "offline", outcome: "navigated", repetition: "none" },
-  { state: "pending abort", outcome: "navigated", repetition: "none" },
-  { state: "connected", outcome: "rejected", repetition: "none" },
-  { state: "connected", outcome: "contention", repetition: "none" },
-  { state: "pending abort", outcome: "rejected", repetition: "none" },
-  { state: "pending abort", outcome: "contention", repetition: "none" },
-  { state: "pending abort", outcome: "denied", repetition: "none" },
-  { state: "connected", outcome: "replaced run", repetition: "none" },
-  { state: "connected", outcome: "rejected", repetition: "overlapping" },
-  { state: "connected", outcome: "contention", repetition: "overlapping" },
-  { state: "connected", outcome: "rejected", repetition: "sequential" },
-  { state: "connected", outcome: "contention", repetition: "sequential" },
-] as const)(
-  "reports an unsaved pause through Stop settlement ($state, $outcome, $repetition)",
-  async ({ state, outcome, repetition }) => {
-    const abort = createDeferred<{ status: string }>();
-    const repeatedAbort = createDeferred<{ status: string }>();
-    const abortRequest = vi
-      .fn()
-      .mockReturnValueOnce(abort.promise)
-      .mockReturnValue(repeatedAbort.promise);
-    const host = makeChatHost({
-      connected: state === "connected",
-      chatRunId: state === "pending abort" || outcome !== "navigated" ? "active-run" : null,
-      chatQueue: [queued("unsaved-pause", "Keep this queued", 1, "waiting-idle")],
-      requestHandlers: {
-        "sessions.abort": abortRequest,
-        "chat.abort": abortRequest,
-        "chat.history": idleChatHistory(),
-        "chat.send": ack("ok"),
-      },
-    });
-    host.hello = {
-      ...host.hello!,
-      auth: { ...host.hello!.auth!, recoveryScope: "pause-recovery" },
-    };
-    admitAndSubscribe(host);
-    const warning = observeQueueWarning(host);
-    const sessionKey = host.sessionKey;
-    onTestFinished(() => {
-      host.sessionKey = sessionKey;
-      setChatQueuePaused(host, false);
-    });
-    const rejectedPause = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => {
-      throw new DOMException("exceeded the quota", "QuotaExceededError");
-    });
-    const stopping = handleAbortChat(host, { scope: "session" });
-    expect(warning()).toContain("Queue paused for this page only");
-    if (state === "offline") {
-      expect(host.chatError).toContain("Stop couldn’t reach");
-      expect(host.chatError).toContain("Reconnect and try Stop again");
-      expect(requestCalls(host.request, "sessions.abort")).toEqual([]);
-    }
-    expect(host.pendingAbort?.runId).toBe(state === "pending abort" ? "active-run" : undefined);
+it("keeps Stop paused in memory without adding an error when storage rejects the pause", async () => {
+  const host = makeChatHost({
+    chatQueue: [queued("paused", "Keep this queued", 1, "waiting-idle")],
+    requestHandlers: {
+      "sessions.abort": { status: "aborted" },
+      "chat.history": idleChatHistory(),
+      "chat.send": ack("ok"),
+    },
+  });
+  admitAndSubscribe(host);
+  onTestFinished(() => {
+    setChatQueuePaused(host, false);
+  });
+  const refused = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => {
+    throw new DOMException("Storage is full", "QuotaExceededError");
+  });
+  try {
+    await handleAbortChat(host, { scope: "session" });
+    expect(host.chatError).toBeNull();
+    expect(host.lastError).toBeNull();
+    expect(parkedChatQueueRows(host)).toEqual(new Set(["paused"]));
+    expect(listStoredChatOutboxes(host)[0]?.queue[0]?.sendPaused).toBeUndefined();
     await flushChatQueueForEvent(host);
     expect(requestCalls(host.request, "chat.send")).toEqual([]);
-    let repeatedStop: Promise<void> | undefined;
-    if (repetition !== "none") {
-      if (repetition === "overlapping") {
-        repeatedStop = handleAbortChat(host, { scope: "session" });
-        expect(abortRequest).toHaveBeenCalledTimes(2);
-      }
-      abort.reject(new Error("Earlier Stop was rejected"));
-      await stopping;
-      expect(host.chatError).toContain("Earlier Stop was rejected");
-      expect(warning()).toContain("Keep this tab open; reloading may send these messages");
-      if (repetition === "sequential") {
-        repeatedStop = handleAbortChat(host, { scope: "session" });
-        expect(abortRequest).toHaveBeenCalledTimes(2);
-      }
-      expect(host.chatRunId).toBe("active-run");
-    }
-    rejectedPause.mockRestore();
-    if (outcome === "navigated") {
-      host.sessionKey = "agent:main:another";
-      chatOutboxOwner(host).syncHost(host);
-      expect(warning()).toBeNull();
-      host.chatError = null;
-      host.lastError = null;
-      abort.resolve({ status: "aborted" });
-      await stopping;
-      expect(host.chatError).toBeNull();
-      expect(host.lastError).toBeNull();
-      host.sessionKey = sessionKey;
-      chatOutboxOwner(host).syncHost(host);
-      expect(warning()).toContain("Keep this tab open; reloading may send these messages");
-      return;
-    }
-    if (state === "pending abort") {
-      await stopping;
-      host.connected = true;
-    }
-    if (outcome === "denied") {
-      host.hello = { ...host.hello!, auth: { ...host.hello!.auth!, scopes: ["operator.read"] } };
-    }
-    const settlement =
-      repeatedStop ?? (state === "pending abort" ? replayPendingChatAbort(host) : stopping);
-    const response = repeatedStop ? repeatedAbort : abort;
-    if (outcome === "replaced run") {
-      host.chatRunId = "new-run";
-      host.chatError = "New run error";
-      host.lastError = "New run error";
-    }
-    if (outcome === "denied") {
-      response.resolve({ status: "aborted" });
-    } else {
-      response.reject(
-        outcome === "contention"
-          ? new GatewayRequestError({
-              code: "UNAVAILABLE",
-              message: "Check the turn's status. Stopping may already have taken effect.",
-              details: { errorKind: "state_contention" },
-            })
-          : new Error("Stop acknowledgement failed"),
-      );
-    }
-    await settlement;
-    if (outcome === "replaced run") {
-      expect(host.chatError).toBe("New run error");
-      expect(host.chatRunError).toBeFalsy();
-    } else {
-      expect(warning()).toContain("Queue paused for this page only");
-      expect(warning()?.split("Queue paused for this page only")).toHaveLength(2);
-      expect(warning()).toContain("Keep this tab open; reloading may send these messages");
-      expect(listStoredChatOutboxes(host)[0]?.queue[0]?.sendPaused).toBeUndefined();
-      if (outcome === "contention") {
-        expect(host.chatError).toBeNull();
-        expect(host.chatRunError).toMatchObject({
-          kind: "state_contention",
-          runId: "active-run",
-          summary: "Check the turn's status. Stopping may already have taken effect.",
-        });
-      } else if (outcome === "denied") {
-        expect(host.chatError).toContain("You don’t have permission to do this");
-        expect(requestCalls(host.request, "chat.abort")).toEqual([]);
-      } else {
-        expect(host.chatError).toContain("Stop acknowledgement failed");
-      }
-    }
-    expect(host.lastError).toBe(host.chatError);
-    expect(setChatQueuePaused(host, true)).toBe(true);
-    expect(warning()).toBeNull();
-    expect(parkedChatQueueRows(host)).toEqual(new Set(["unsaved-pause"]));
-  },
-);
+  } finally {
+    refused.mockRestore();
+  }
+  resumeChatQueue(host);
+  await waitForFast(() => expect(host.chatQueue).toEqual([]));
+  expect(requestCalls(host.request, "chat.send").map(([, params]) => params)).toMatchObject([
+    { message: "Keep this queued" },
+  ]);
+});
 
-it("warns and keeps a restored row parked when its queue cannot be read", async () => {
+it("keeps a restored row parked when its queue cannot be read", async () => {
   const requestHandlers = {
     "sessions.abort": { status: "aborted" },
     "chat.history": idleChatHistory(),
@@ -2026,8 +1861,7 @@ it("warns and keeps a restored row parked when its queue cannot be read", async 
     throw new DOMException("Storage is unavailable", "SecurityError");
   });
   await handleAbortChat(host, { scope: "session" });
-  const warning = observeQueueWarning(host);
-  expect(warning()).toContain("Queue paused for this page only");
+  expect(parkedChatQueueRows(host)).toEqual(new Set(["restored"]));
   unreadable.mockRestore();
   onTestFinished(chatOutboxOwner(host).subscribe(host));
   await resumeStoredChatOutboxes(host);
@@ -2036,7 +1870,7 @@ it("warns and keeps a restored row parked when its queue cannot be read", async 
   expect(listStoredChatOutboxes(host)[0]?.queue[0]?.sendPaused).toBeUndefined();
   resumeChatQueue(host);
   await waitForFast(() => expect(host.chatQueue).toEqual([]));
-  expect(warning()).toBeNull();
+  expect(parkedChatQueueRows(host)).toBeUndefined();
   expect(requestCalls(host.request, "chat.send").map(([, params]) => params)).toMatchObject([
     { message: "Keep this restored input" },
   ]);
@@ -2086,7 +1920,6 @@ it.each(["refused", "unverified", "unverified-stop"] as const)(
       chatRunId: failure === "unverified-stop" ? "active-run" : null,
     });
     onTestFinished(chatOutboxOwner(restored).subscribe(restored));
-    const warning = observeQueueWarning(restored);
     await resumeStoredChatOutboxes(restored);
     await flushChatQueueForEvent(restored);
 
@@ -2117,7 +1950,6 @@ it.each(["refused", "unverified", "unverified-stop"] as const)(
     const resumeError = restored.chatError;
     expect(restored.chatQueue.map((row) => row.id)).toEqual(["kept"]);
     expect(parkedChatQueueRows(restored)).toEqual(new Set(["kept"]));
-    expect(warning()).toContain("Keep this tab open; reloading may send these messages");
     await resumeStoredChatOutboxes(restored);
     expect(requestCalls(restored.request, "chat.send")).toEqual([]);
     rejectedResume.mockRestore();
@@ -2136,11 +1968,10 @@ it.each(["refused", "unverified", "unverified-stop"] as const)(
     await resumeStoredChatOutboxes(restored);
     await flushChatQueueForEvent(restored);
     expect(requestCalls(restored.request, "chat.send")).toEqual([]);
-    expect(resumeError).toContain("Try Resume again");
+    expect(resumeError).toBe(chatOfflineQueueStorageError());
     dismissChatError(restored);
     expect(restored.chatQueue.map((row) => row.id)).toEqual(["kept"]);
     expect(parkedChatQueueRows(restored)).toEqual(new Set(["kept"]));
-    expect(warning()).toContain("Keep this tab open; reloading may send these messages");
     resumeChatQueue(restored);
     await waitForFast(() => expect(restored.chatQueue).toEqual([]));
     await resumeStoredChatOutboxes(restored);
@@ -2148,7 +1979,6 @@ it.each(["refused", "unverified", "unverified-stop"] as const)(
       { message: "Resume this follow-up" },
     ]);
     expect(listStoredChatOutboxes(restored)).toEqual([]);
-    expect(warning()).toBeNull();
   },
 );
 
@@ -3879,7 +3709,7 @@ it.each(["unwritten", "unverified", "already-durable"] as const)(
   },
 );
 
-it("retains the reload warning when a different message is sent after an unsaved Stop", async () => {
+it("keeps page-local pauses scoped while a different message is sent", async () => {
   const host = makeChatHost({
     sessionKey: first,
     chatQueue: [
@@ -3899,7 +3729,6 @@ it("retains the reload warning when a different message is sent after an unsaved
     },
   });
   const owner = admitAndSubscribe(host);
-  const warning = observeQueueWarning(host);
   onTestFinished(() => {
     setChatQueuePaused(host, false);
   });
@@ -3907,7 +3736,8 @@ it("retains the reload warning when a different message is sent after an unsaved
     throw new DOMException("exceeded the quota", "QuotaExceededError");
   });
   await handleAbortChat(host, { scope: "session" });
-  expect(warning()).toContain("Keep this tab open; reloading may send these messages");
+  expect(host.chatError).toBeNull();
+  expect(parkedChatQueueRows(host)).toEqual(new Set(["unsaved-pause", "removed-pause"]));
   refused.mockRestore();
   host.chatMessage = "Send a different message";
   await handleSendChat(host);
@@ -3920,14 +3750,12 @@ it("retains the reload warning when a different message is sent after an unsaved
     undefined,
   ]);
   expect(host.chatError).toBeNull();
-  dismissChatError(host);
-  expect(warning()).toContain("Keep this tab open; reloading may send these messages");
   host.sessionKey = second;
   owner.syncHost(host);
-  expect(warning()).toBeNull();
+  expect(host.chatQueue).toEqual([]);
   host.sessionKey = first;
   owner.syncHost(host);
-  expect(warning()).toContain("Keep this tab open; reloading may send these messages");
+  expect(host.chatQueue.map((row) => row.id)).toEqual(["unsaved-pause", "removed-pause"]);
   const otherAccount = makeChatHost({
     sessionKey: first,
     chatQueue: [queued("unsaved-pause", "Another account's input", 1, "waiting-idle")],
@@ -3935,18 +3763,17 @@ it("retains the reload warning when a different message is sent after an unsaved
   });
   vi.spyOn(otherAccount.client!, "recoveryScope", "get").mockReturnValue("other-account");
   admitAndSubscribe(otherAccount);
-  expect(observeQueueWarning(otherAccount)()).toBeNull();
+  expect(parkedChatQueueRows(otherAccount)).toBeUndefined();
   expect(removeQueuedMessage(host, "removed-pause", { discard: true })).toBe("removed");
-  expect(warning()).toContain("Keep this tab open; reloading may send these messages");
   await retryQueuedChatMessage(host, "unsaved-pause", { source: "user" });
-  expect(warning()).toBeNull();
+  expect(host.chatQueue).toEqual([]);
   expect(requestCalls(host.request, "chat.send").map(([, params]) => params)).toMatchObject([
     { message: "Send a different message" },
     { message: "Keep this queued" },
   ]);
 });
 
-it("exposes unsaved pause recovery for a submitted settings wait", async () => {
+it("keeps a submitted settings wait paused in memory after a failed pause write", async () => {
   const host = makeChatHost({
     chatRunId: "active-run",
     chatMessage: "Follow up after settings",
@@ -3957,7 +3784,6 @@ it("exposes unsaved pause recovery for a submitted settings wait", async () => {
     },
   });
   admitAndSubscribe(host);
-  const warning = observeQueueWarning(host);
   const patch = createDeferred<Awaited<ReturnType<typeof host.sessions.patch>>>();
   vi.spyOn(host.sessions, "patch").mockReturnValue(patch.promise);
   const selection = patchChatSessionSettings(host, host.sessionKey, { model: "openai/test-model" });
@@ -3979,12 +3805,7 @@ it("exposes unsaved pause recovery for a submitted settings wait", async () => {
     });
     restoreStorage = () => refused.mockRestore();
     await handleAbortChat(host, { scope: "session", preserveDraft: true });
-    expect(unsavedChatQueueRows(host)?.has(item.id)).toBe(true);
-    expect(warning()).toContain("Keep this tab open; reloading may send these messages");
-    expect(
-      warning.container.querySelector<HTMLButtonElement>(".chat-queue__resume")?.disabled,
-    ).toBe(false);
-    expect(warning.container.querySelectorAll("[data-chat-queue-item]")).toHaveLength(0);
+    expect(parkedChatQueueRows(host)?.has(item.id)).toBe(true);
     refused.mockRestore();
     patch.resolve(receipt);
     await Promise.all([selection, send]);

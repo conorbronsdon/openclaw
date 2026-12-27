@@ -36,7 +36,6 @@ export function ComposerQueue(view: { composer: ChatComposerProps; showAbortable
           availability={view.composer}
           onQueueMove={view.composer.onQueueMove}
           pausedQueueIds={view.composer.pausedQueueIds}
-          unsavedPausedQueueIds={view.composer.unsavedPausedQueueIds}
           onQueueResume={view.composer.onQueueResume}
           onQueueClear={view.composer.onQueueClear}
           queuedEdit={view.composer.queuedEdit}

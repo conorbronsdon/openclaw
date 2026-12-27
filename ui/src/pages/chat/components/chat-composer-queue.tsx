@@ -48,7 +48,6 @@ type ChatQueueProps = {
   >;
   onQueueMove?: (id: string, targetId: string) => void;
   pausedQueueIds?: ReadonlySet<string>;
-  unsavedPausedQueueIds?: ReadonlySet<string>;
   onQueueResume?: () => void;
   onQueueClear?: () => void;
   queuedEdit?: ChatComposerProps["queuedEdit"];
@@ -185,36 +184,22 @@ export function renderChatQueueSolid(props: ChatQueueProps) {
       offered: visibleQueue().filter(isMovableChatQueueItem).length > 1,
     };
   });
-  const pausedQueue = createMemo(() =>
-    props.queue.filter(
-      (item) =>
-        props.pausedQueueIds?.has(item.id) &&
-        !item.pendingRunId &&
-        !item.sendAttempts &&
-        item.sendState !== "submitting" &&
-        item.sendState !== "sending" &&
-        item.sendState !== "executing-command",
-    ),
+  const pausedCount = createMemo(
+    () => visibleQueue().filter((item) => props.pausedQueueIds?.has(item.id)).length,
   );
-  const pausedCount = () => pausedQueue().length;
-  const mixedPause = () =>
-    pausedCount() > 0 && visibleQueue().some((item) => !props.pausedQueueIds?.has(item.id));
-  const unsavedPause = createMemo(() =>
-    props.unsavedPausedQueueIds?.size
-      ? pausedQueue().some((item) => props.unsavedPausedQueueIds?.has(item.id))
-      : false,
-  );
-  const pausedLabel = () =>
-    t(mixedPause() ? "chat.queue.states.somePausedByStop" : "chat.queue.states.pausedByStop", {
-      count: String(pausedCount()),
-    });
+  const mixedPause = () => pausedCount() > 0 && pausedCount() < visibleQueue().length;
   const globalState = createMemo(() => {
     const head = props.queue.find((item) => item.sendState !== "failed" || item.localCommandName);
     return head?.sendState === "held" && isQueuedSendInlineState(head)
       ? { label: t("chat.queue.states.blockedByReview"), tone: "warn" }
       : pausedCount() > 0
         ? {
-            label: pausedLabel(),
+            label: t(
+              mixedPause()
+                ? "chat.queue.states.somePausedByStop"
+                : "chat.queue.states.pausedByStop",
+              { count: String(pausedCount()) },
+            ),
             tone: "paused",
           }
         : null;
@@ -235,21 +220,17 @@ export function renderChatQueueSolid(props: ChatQueueProps) {
   });
   return (
     <>
-      {visibleQueue().length > 0 || pausedCount() > 0 ? (
+      {visibleQueue().length > 0 ? (
         <div class="chat-queue" role="status" aria-live="polite">
-          {globalState()?.tone === "paused" || unsavedPause() ? (
-            <div
-              class={["chat-queue__paused", { "chat-queue__paused--unsaved": unsavedPause() }]}
-              data-chat-queue-global-state="paused"
-            >
+          {globalState()?.tone === "paused" ? (
+            <div class="chat-queue__paused" data-chat-queue-global-state="paused">
               <span class="chat-queue__leading">
                 <Icon name="pause" />
               </span>
               <span class="chat-queue__paused-copy">
-                <span class="chat-queue__paused-title">{pausedLabel()}</span>
+                <span class="chat-queue__paused-title">{globalState()!.label}</span>
                 <span class="chat-queue__paused-reason">
                   {resumeBlockedReason() ?? t("chat.queue.states.pausedByStopReason")}
-                  {globalState()?.tone === "warn" ? ` ${globalState()!.label}` : null}
                 </span>
               </span>
               <span class="chat-queue__actions">
@@ -277,9 +258,6 @@ export function renderChatQueueSolid(props: ChatQueueProps) {
                   </button>
                 ) : null}
               </span>
-              {unsavedPause() ? (
-                <span class="chat-queue__paused-warning">{t("chat.queue.pauseStorageFailed")}</span>
-              ) : null}
             </div>
           ) : globalState() ? (
             <div

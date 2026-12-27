@@ -428,7 +428,7 @@ export async function handleAbortChat(host: ChatAbortHost, opts?: ChatAbortOptio
   const pendingAbort =
     disconnectedIntent?.runId && disconnectedIntent.recoveryScope ? disconnectedIntent : null;
   if (!host.connected && !pendingAbort) {
-    setChatError(host, t("chat.queue.stopDisconnected"));
+    setChatError(host, t("chat.questions.disconnected"));
     return;
   }
   if (!opts?.preserveDraft) {

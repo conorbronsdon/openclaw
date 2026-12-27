@@ -150,48 +150,6 @@ describe("chat composer steering queue", () => {
     expect(onQueueRemove).toHaveBeenCalledWith("reset");
   });
 
-  it("keeps unsaved pause guidance alongside blocked queue actions", () => {
-    const resume = vi.fn();
-    const clear = vi.fn();
-    const props = {
-      queue: [waiting("held", 1, { sendState: "held", sendAttempts: 1 }), waiting("paused", 2)],
-      pausedQueueIds: new Set(["paused"]),
-      unsavedPausedQueueIds: new Set(["paused"]),
-      availability: { canSend: false, providerPaused: true, connected: true, disabledReason: null },
-      onQueueResume: resume,
-      onQueueClear: clear,
-      onQueueRemove: vi.fn(),
-    };
-    const view = renderQueue(props);
-    expect(text(view.container, "paused-warning")).toContain(
-      "Keep this tab open; reloading may send these messages",
-    );
-    expect(text(view.container, "paused-reason")).toContain(
-      "Review the provider’s findings to resume",
-    );
-    expect(text(view.container, "paused-reason")).toContain(
-      "Review or discard the earlier held message",
-    );
-    expect(find(view.container, "resume")).toHaveProperty("disabled", true);
-    find(view.container, "clear")!.click();
-    expect(clear).toHaveBeenCalledOnce();
-    view.update({
-      ...props,
-      queue: [waiting("paused", 2)],
-      availability: { canSend: true, providerPaused: false, connected: true, disabledReason: null },
-    });
-    expect(text(view.container, "paused-warning")).toContain("Keep this tab open");
-    find(view.container, "resume")!.click();
-    expect(resume).toHaveBeenCalledOnce();
-    view.update({
-      ...props,
-      queue: [waiting("other", 3, { sendPaused: true })],
-      pausedQueueIds: new Set(["other"]),
-    });
-    expect(find(view.container, "paused-warning")).toBeNull();
-    expect(find(view.container, "paused")).not.toBeNull();
-  });
-
   it("renders one actionable steer control without a duplicate state badge", () => {
     const onQueueSteer = vi.fn();
     const { container } = renderQueue({
@@ -518,7 +476,7 @@ describe("chat composer queue reordering", () => {
   });
 
   it("lists a send waiting on settings only until the conversation shows it", () => {
-    const view = renderQueue({
+    const { container } = renderQueue({
       canAbort: true,
       queue: [
         waiting("a", 1, { queueMode: "steer", sendState: "waiting-model" }),
@@ -527,35 +485,12 @@ describe("chat composer queue reordering", () => {
       onQueueSteer: vi.fn(),
     });
 
-    const { container } = view;
     expect(all(container, "global-state")).toHaveLength(0);
     expect(all(container, "item").map((row) => row.dataset.chatQueueItem)).toEqual(["a"]);
     expect(all<HTMLButtonElement>(container, "steer").map((button) => button.disabled)).toEqual([
       true,
     ]);
     expect(all(container, "badge--steered")).toHaveLength(1);
-    const row = waiting("settings", 1, { sendState: "waiting-model", sendSubmittedAtMs: 1 });
-    const resume = vi.fn();
-    const clear = vi.fn();
-    const props = {
-      queue: [row],
-      pausedQueueIds: new Set([row.id]),
-      unsavedPausedQueueIds: new Set([row.id]),
-      onQueueResume: resume,
-      onQueueClear: clear,
-      onQueueRemove: vi.fn(),
-    };
-    view.update(props);
-    expect(all(view.container, "item")).toHaveLength(0);
-    expect(text(view.container, "paused-warning")).toContain("Keep this tab open");
-    find(view.container, "resume")!.click();
-    find(view.container, "clear")!.click();
-    expect(resume).toHaveBeenCalledOnce();
-    expect(clear).toHaveBeenCalledOnce();
-    view.update({ ...props, queue: [], displayQueue: [{ ...row, serverQueued: true }] });
-    expect(find(view.container, "paused")).toBeNull();
-    view.update({ ...props, queue: [{ ...row, pendingRunId: "accepted-input" }] });
-    expect(find(view.container, "paused")).toBeNull();
   });
 
   it("reports the drop position of the row the message was dropped on", () => {
