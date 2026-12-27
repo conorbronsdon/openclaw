@@ -207,8 +207,7 @@ class ChatOutboxGatewayOwner {
   durable(host: Composer, id: string) {
     return listOutboxes(host).find(({ queue }) => queue.some((item) => item.id === id));
   }
-  private locateResult(host: Host, id: string) {
-    const result = listStoredChatOutboxesResult(host);
+  private locateResult(host: Host, id: string, result = listStoredChatOutboxesResult(host)) {
     if (result.status === "unavailable") {
       const local = this.locateFromOutbox(host, id);
       // Only explicit volatile or uncommitted staged custody can change without
@@ -659,8 +658,9 @@ class ChatOutboxGatewayOwner {
       durable?: ChatQueueItem;
       next: ChatQueueItem;
     }> = [];
+    const stored = updates.length ? listStoredChatOutboxesResult(host) : undefined;
     for (const { id, update } of updates) {
-      const located = this.locateResult(host, id);
+      const located = this.locateResult(host, id, stored);
       if (located === "storage-failed") {
         onPersistence?.("failed");
         return null;
@@ -980,6 +980,7 @@ class ChatOutboxGatewayOwner {
     const ids = new Set(
       stored.status === "ready" ? stored.outbox?.queue.map((item) => item.id) : [],
     );
+    const storedCount = ids.size;
     for (const state of this.hosts.values()) {
       state.byScope.get(key)?.queue.forEach((item) => ids.add(item.id));
     }
@@ -991,7 +992,7 @@ class ChatOutboxGatewayOwner {
         ids.add(entry.item.id);
       }
     }
-    return { ids, status: stored.status };
+    return { ids, storedCount, status: stored.status };
   }
   allItems(host: Host): ChatQueueItem[] {
     const durable = listOutboxes(host).flatMap((outbox) =>

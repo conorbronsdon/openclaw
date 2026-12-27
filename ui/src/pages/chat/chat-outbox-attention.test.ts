@@ -2,12 +2,13 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { ChatQueueItem } from "../../lib/chat/chat-types.ts";
 import { listChatOutboxAttention } from "../../lib/chat/outbox-attention.ts";
-import { createStoredChatOutboxReader } from "../../lib/chat/outbox-store-projection.ts";
+import * as outboxProjection from "../../lib/chat/outbox-store-projection.ts";
 import { captureChatOutboxAdmission } from "../../lib/chat/outbox-store.ts";
 import { useMockCleanup } from "../../test-helpers/mock-cleanup.ts";
 import { createStorageMock } from "../../test-helpers/storage.ts";
 import { chatOutboxOwner } from "./chat-outbox-owner.ts";
 import { subscribeChatOutboxQueue } from "./chat-outbox-queue.ts";
+import { parkedChatQueueRows, setChatQueuePaused } from "./chat-queue-pause.ts";
 import { loadChatComposerState } from "./composer-draft-storage.ts";
 import {
   admitStoredChatComposerQueueItemResult,
@@ -74,7 +75,7 @@ it.each(["selected", "background"])(
   "keeps attention aligned with live delivery in the %s pane",
   (pane) => {
     const host = hostFor();
-    const reader = createStoredChatOutboxReader();
+    const reader = outboxProjection.createStoredChatOutboxReader();
     let summary = reader.read(host);
     const stopReader = reader.subscribe(() => {
       summary = reader.read(host);
@@ -110,7 +111,9 @@ it.each(["selected", "background"])(
       setDelivery(row.id, "held");
       expectAttention([row.id]);
       expect(host.chatQueue).toMatchObject([{ id: row.id, sendState: "held" }]);
-      expect(createStoredChatOutboxReader().read(hostFor("owner-b")).sessions).toEqual([]);
+      expect(
+        outboxProjection.createStoredChatOutboxReader().read(hostFor("owner-b")).sessions,
+      ).toEqual([]);
       expect(owner.remove(sender, row.id)).not.toBeNull();
       expect(summary.total).toBe(0);
     } finally {
@@ -122,33 +125,55 @@ it.each(["selected", "background"])(
 );
 
 it.each([
-  { count: 1, durable: true },
-  { count: 50, durable: true },
-  { count: 3, durable: false },
+  { count: 1, stored: 1, inFlight: false },
+  { count: 50, stored: 50, inFlight: false },
+  { count: 3, stored: 0, inFlight: false },
+  { count: 3, stored: 2, inFlight: false },
+  { count: 3, stored: 3, inFlight: true },
 ])(
-  "publishes final bulk pause state without redundant work ($count rows, durable=$durable)",
-  ({ count, durable }) => {
+  "publishes final bulk pause state without redundant work ($count rows, stored=$stored, in-flight=$inFlight)",
+  ({ count, stored, inFlight }) => {
     const host = hostFor();
     const owner = chatOutboxOwner(host);
     const ids = Array.from({ length: count }, (_, index) => `queued-${index}`);
-    for (const id of ids) {
-      const row = item(id, "waiting-idle");
-      if (durable) {
+    const liveId = inFlight ? ids.at(-1) : undefined;
+    const updateIds = ids.filter((id) => id !== liveId);
+    for (const [index, id] of ids.entries()) {
+      const row = item(id, id === liveId ? "sending" : "waiting-idle");
+      if (id === liveId) {
+        row.sendAttempts = 1;
+        row.sessionId = "live-session";
+      }
+      if (index < stored) {
         admit(host, row);
       } else {
         owner.keep(host, scope, row, true);
       }
     }
     const stop = owner.subscribe(host);
-    const published = vi.fn();
+    if (liveId) {
+      expect(
+        owner.update(host, [
+          {
+            id: liveId,
+            update: (current) => ({ ...current, sendState: "sending" }),
+          },
+        ]),
+      ).not.toBeNull();
+      expect(host.chatQueue.find((row) => row.id === liveId)?.sendState).toBe("sending");
+    }
+    const published = vi.fn(() => [...(parkedChatQueueRows(host) ?? [])]);
     const stopQueue = subscribeChatOutboxQueue(host, published);
+    const projectedReads = vi.spyOn(outboxProjection, "listStoredChatOutboxesResult");
+    const batchPublications = stored ? 2 + count - stored : count;
     try {
       for (const sendPaused of [true, undefined] as const) {
         published.mockClear();
+        projectedReads.mockClear();
         expect(
           owner.update(
             host,
-            ids.map((id) => ({
+            updateIds.map((id) => ({
               id,
               update: (current: ChatQueueItem) => ({ ...current, sendPaused }),
             })),
@@ -156,8 +181,32 @@ it.each([
         ).not.toBeNull();
         expect(
           host.chatQueue.map(({ id, sendPaused: paused }) => ({ id, sendPaused: paused })),
-        ).toEqual(ids.map((id) => ({ id, sendPaused })));
-        expect(published).toHaveBeenCalledTimes(durable ? 2 : count);
+        ).toEqual(ids.map((id) => ({ id, sendPaused: id === liveId ? undefined : sendPaused })));
+        expect(published).toHaveBeenCalledTimes(batchPublications);
+        expect(projectedReads).toHaveBeenCalledOnce();
+      }
+      published.mockClear();
+      expect(setChatQueuePaused(host, true)).toBe(true);
+      const stopPublications = batchPublications + (stored === count && !inFlight ? 0 : 1);
+      expect(parkedChatQueueRows(host)).toEqual(new Set(updateIds));
+      expect(published).toHaveBeenCalledTimes(stopPublications);
+      expect(published.mock.results.map((result) => result.value)).toEqual(
+        Array.from({ length: stopPublications }, () => updateIds),
+      );
+      published.mockClear();
+      expect(setChatQueuePaused(host, true)).toBe(true);
+      expect(published).toHaveBeenCalledExactlyOnceWith();
+      expect(parkedChatQueueRows(host)).toEqual(new Set(updateIds));
+      published.mockClear();
+      expect(setChatQueuePaused(host, false)).toBe(true);
+      expect(published).toHaveBeenCalledTimes(batchPublications + 1);
+      expect(published.mock.results.at(-1)?.value).toEqual([]);
+      expect(parkedChatQueueRows(host)).toBeUndefined();
+      if (liveId) {
+        expect(host.chatQueue.find((row) => row.id === liveId)).toMatchObject({
+          sendState: "sending",
+          sendAttempts: 1,
+        });
       }
     } finally {
       stopQueue();

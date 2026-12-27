@@ -78,7 +78,15 @@ export function setChatQueuePaused(host: Host, paused: boolean, scope = paneScop
   if (!rows.size) {
     unpersistedParkedRows.delete(key);
   }
-  owner.publish();
+  if (
+    !paused ||
+    !applied ||
+    updates.length === 0 ||
+    updates.length !== changes.length ||
+    custody.storedCount !== owned.size
+  ) {
+    owner.publish();
+  }
   return applied;
 }
 
