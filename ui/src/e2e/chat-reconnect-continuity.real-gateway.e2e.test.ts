@@ -103,6 +103,7 @@ const occurrences = (value: string, marker: string) => value.split(marker).lengt
 async function controlBrowserLink(page: Page, interruptModelChange = false) {
   const sent: Frame[] = [];
   const received: Frame[] = [];
+  let rawReceived = 0;
   const gate = createDeferred();
   let current: { socket: WebSocketRoute; server: WebSocketRoute } | undefined;
   let offline = false;
@@ -128,6 +129,7 @@ async function controlBrowserLink(page: Page, interruptModelChange = false) {
       server.send(message);
     });
     server.onMessage((message) => {
+      rawReceived++;
       const observed = observedFrames.received(message);
       if (!observed?.complete) {
         socket.send(message);
@@ -148,7 +150,7 @@ async function controlBrowserLink(page: Page, interruptModelChange = false) {
       : undefined;
   return {
     sent,
-    counts: () => ({ sent: sent.length, received: received.length }),
+    counts: () => ({ sent: sent.length, received: rawReceived }),
     response,
     modelChangeAcknowledged: () => response(modelPatchId)?.ok,
     get connections() {
