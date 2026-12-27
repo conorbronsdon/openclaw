@@ -2,6 +2,8 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Locator, Page, WebSocketRoute } from "playwright";
 import { expect, it, vi } from "vitest";
+import { frames } from "../../../scripts/lib/control-ui-interaction-navigation.ts";
+import { readControlUiPerformanceMetrics } from "../../../scripts/lib/control-ui-renderer-metrics.ts";
 import type { OpenClawTestInstance } from "../../../test/helpers/openclaw-test-instance.ts";
 import { createDeferred } from "../../../test/helpers/promise.ts";
 import { runQaGatewayFixture } from "../../../test/helpers/qa-gateway-cleanup.js";
@@ -22,6 +24,7 @@ import {
   createControlUiE2eSuite,
 } from "./control-ui-e2e-suite.test-support.ts";
 
+const queueActionPerf = process.env.OPENCLAW_QUEUE_ACTION_PERF === "1";
 const sessionKey = "agent:main:reconnect-continuity";
 const firstPrompt = "Stream through a browser reconnect.";
 const opening = "The first streamed section is visible. ";
@@ -62,6 +65,7 @@ const suite = createControlUiE2eSuite({
     retainedState: () => instance.stateDir,
   },
   async startServer() {
+    const proxyUrl = process.env.OPENCLAW_PROXY_URL?.trim();
     provider = await startScrollInferenceFixture();
     const close = () =>
       runQaGatewayFixture(
@@ -81,6 +85,8 @@ const suite = createControlUiE2eSuite({
           { id: "notes", name: "Notes" },
         ],
         agents: { ownership: "explicit" },
+        config: proxyUrl ? { proxy: { proxyUrl } } : undefined,
+        entrypoint: queueActionPerf ? ["dist/index.js"] : undefined,
       });
       await instance.startGateway();
       return { baseUrl: `http://127.0.0.1:${instance.port}/`, close };
@@ -142,6 +148,7 @@ async function controlBrowserLink(page: Page, interruptModelChange = false) {
       : undefined;
   return {
     sent,
+    counts: () => ({ sent: sent.length, received: received.length }),
     response,
     modelChangeAcknowledged: () => response(modelPatchId)?.ok,
     get connections() {
@@ -477,6 +484,23 @@ suite.define(() => {
           expect(prompts()).toEqual([active]);
           expect(provider.requests()).toBe(original.index);
           await capture("paused", paused, retry, row);
+          await page.reload();
+          await waitForControlUiGatewayReady(page);
+          const resume = pane
+            .locator(".chat-queue")
+            .getByRole("button", { name: "Resume", exact: true });
+          await paused.waitFor();
+          await row.waitFor();
+          await resume.waitFor();
+          await new Promise((resolve) => {
+            setTimeout(resolve, 5_000);
+          });
+          await paused.waitFor();
+          await row.waitFor();
+          await resume.waitFor();
+          expect(prompts()).toEqual([active]);
+          expect(provider.requests()).toBe(original.index);
+          await capture("paused-reloaded", paused, retry, row);
           const deliver = async (action: Locator, answer: string) => {
             const turn = provider.plan();
             await action.click();
@@ -549,4 +573,168 @@ suite.define(() => {
       },
     );
   }, 120_000);
+  it.runIf(queueActionPerf).each([3, 50])(
+    "chat/queue-action-perf: %i rows",
+    async (count) => {
+      const key = `agent:main:queue-action-perf-${count}`;
+      await client.request("sessions.create", {
+        key,
+        agentId: "main",
+        label: `Queue workload ${count}`,
+      });
+      const options = {
+        ...createControlUiE2eContextOptions(),
+        viewport: { width: 1280, height: 900 },
+      };
+      await suite.withPage(options, async ({ page }) => {
+        const { pane, composer, send, stop } = chatControls(page);
+        await page.addInitScript(() => {
+          const durations: number[] = [];
+          Reflect.set(window, "queueActionLongTasks", durations);
+          new PerformanceObserver((list) =>
+            durations.push(...list.getEntries().map((entry) => entry.duration)),
+          ).observe({ entryTypes: ["longtask"] });
+        });
+        const url = new URL("/settings/appearance", suite.server.baseUrl);
+        url.hash = new URLSearchParams({ token: instance.gatewayToken }).toString();
+        await page.goto(url.href);
+        await waitForControlUiGatewayReady(page);
+        await page.locator("[data-settings-follow-up-mode]").selectOption("queue");
+        const link = await controlBrowserLink(page);
+        const requests = (method: string) => link.sent.filter((frame) => frame.method === method);
+        const cdp = await page.context().newCDPSession(page);
+        const measurements: unknown[] = [];
+        await cdp.send("Performance.enable", { timeDomain: "timeTicks" });
+        const measure = async (name: string, action: () => Promise<void>) => {
+          await frames(page);
+          await page.evaluate(() =>
+            (Reflect.get(window, "queueActionLongTasks") as number[]).splice(0),
+          );
+          const before = await readControlUiPerformanceMetrics(cdp);
+          const wireBefore = link.counts();
+          const started = performance.now();
+          await action();
+          await frames(page);
+          const automationToAssertionMs = performance.now() - started;
+          const after = await readControlUiPerformanceMetrics(cdp);
+          const wireAfter = link.counts();
+          const counterScopeChanged =
+            name === "reload-active-queue" || after.NavigationStart !== before.NavigationStart;
+          const metrics = Object.fromEntries(
+            Object.keys(before)
+              .filter((metric) => /^(Task|Script|Layout|RecalcStyle)(Duration|Count)$/.test(metric))
+              .map((metric) => {
+                const previous = before[metric];
+                const current = after[metric];
+                const delta =
+                  typeof previous === "number" && typeof current === "number"
+                    ? current - previous
+                    : Number.NaN;
+                const value =
+                  !counterScopeChanged && Number.isFinite(delta) && delta >= 0
+                    ? delta * (metric.endsWith("Duration") ? 1000 : 1)
+                    : null;
+                return [metric, value];
+              }),
+          );
+          const rpcs: Record<string, number> = {};
+          for (const frame of link.sent.slice(wireBefore.sent)) {
+            if (frame.method) {
+              rpcs[frame.method] = (rpcs[frame.method] ?? 0) + 1;
+            }
+          }
+          const longTasksMs = await page.evaluate(() => [
+            ...(Reflect.get(window, "queueActionLongTasks") as number[]),
+          ]);
+          measurements.push({
+            name,
+            automationToAssertionMs,
+            metricTimeDomain: "timeTicks",
+            metricDurationUnit: "milliseconds",
+            metrics,
+            before,
+            after,
+            counterScopeChanged,
+            rpcs,
+            longTasksMs,
+            websocketSent: wireAfter.sent - wireBefore.sent,
+            websocketReceived: wireAfter.received - wireBefore.received,
+          });
+        };
+        try {
+          const chatUrl = new URL(`/chat/main/queue-action-perf-${count}`, suite.server.baseUrl);
+          await page.goto(chatUrl.href);
+          await waitForControlUiGatewayReady(page);
+          await composer.waitFor();
+          await assertServedUi(page, suite.server.baseUrl);
+          const turn = provider.plan();
+          await composer.fill("Draft the meeting agenda.");
+          await send.click();
+          await expect.poll(provider.requests, { timeout: 15_000 }).toBe(turn.index);
+          await turn.append("The first draft is in progress.");
+          const partial = pane
+            .locator(".chat-group.assistant")
+            .getByText("The first draft is in progress.", { exact: true });
+          await partial.waitFor();
+          const text = (index: number) =>
+            `Agenda follow-up ${index}: review the remaining details.`;
+          const enqueue = async (index: number) => {
+            await exactButton(page, "Queue message").click();
+            await pane
+              .locator(".chat-queue__item", { hasText: text(index) })
+              .waitFor({ state: "attached" });
+            expect((await readOutboxQueue(page)).length).toBe(index);
+          };
+          for (let index = 1; index < count; index++) {
+            await composer.fill(text(index));
+            await enqueue(index);
+          }
+          await composer.fill(text(count));
+          await measure("queue-final-row", () => enqueue(count));
+          await measure("reload-active-queue", async () => {
+            await page.reload();
+            await waitForControlUiGatewayReady(page);
+            await partial.waitFor();
+            expect((await readOutboxQueue(page)).length).toBe(count);
+            expect(provider.requests()).toBe(turn.index);
+          });
+          await measure("stop-to-paused", async () => {
+            await stop.press("Enter");
+            await expect.poll(() => requests("sessions.abort").length).toBe(1);
+            await expect
+              .poll(() => link.response(requests("sessions.abort")[0]?.id)?.ok)
+              .toBe(true);
+            await pane.getByText("Queue paused", { exact: true }).waitFor();
+            await pane
+              .locator(".chat-queue")
+              .getByRole("button", { name: "Resume", exact: true })
+              .waitFor();
+            await stop.waitFor({ state: "hidden" });
+            expect((await readOutboxQueue(page)).length).toBe(count);
+          });
+          expect(requests("chat.send")).toHaveLength(1);
+          expect(link.response(requests("chat.send")[0]?.id)?.ok).toBe(true);
+          expect(provider.requests()).toBe(turn.index);
+          expect(provider.failures).toEqual([]);
+          const report = {
+            queueItems: count,
+            measurement: "automation-to-assertion, not INP; deferred background work included",
+            acceptedSends: requests("chat.send").filter((frame) => link.response(frame.id)?.ok)
+              .length,
+            followupProviderCalls: provider.requests() - turn.index,
+            measurements,
+          };
+          await writeFile(
+            path.join(suite.artifactDir, `queue-action-perf-${count}.json`),
+            JSON.stringify(report, null, 2) + "\n",
+          );
+          console.info("[perf:chat/queue-actions]", JSON.stringify(report));
+        } finally {
+          link.reconnect();
+          await cdp.detach();
+        }
+      });
+    },
+    120_000,
+  );
 });
