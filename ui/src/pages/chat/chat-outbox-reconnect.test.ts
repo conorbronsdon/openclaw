@@ -1809,26 +1809,35 @@ it.each(["idle", "active"] as const)(
 );
 
 it.each([
-  { state: "connected", outcome: "navigated" },
-  { state: "offline", outcome: "navigated" },
-  { state: "pending abort", outcome: "navigated" },
-  { state: "connected", outcome: "rejected" },
-  { state: "connected", outcome: "contention" },
-  { state: "pending abort", outcome: "rejected" },
-  { state: "pending abort", outcome: "contention" },
-  { state: "pending abort", outcome: "denied" },
-  { state: "connected", outcome: "replaced run" },
+  { state: "connected", outcome: "navigated", repetition: "none" },
+  { state: "offline", outcome: "navigated", repetition: "none" },
+  { state: "pending abort", outcome: "navigated", repetition: "none" },
+  { state: "connected", outcome: "rejected", repetition: "none" },
+  { state: "connected", outcome: "contention", repetition: "none" },
+  { state: "pending abort", outcome: "rejected", repetition: "none" },
+  { state: "pending abort", outcome: "contention", repetition: "none" },
+  { state: "pending abort", outcome: "denied", repetition: "none" },
+  { state: "connected", outcome: "replaced run", repetition: "none" },
+  { state: "connected", outcome: "rejected", repetition: "overlapping" },
+  { state: "connected", outcome: "contention", repetition: "overlapping" },
+  { state: "connected", outcome: "rejected", repetition: "sequential" },
+  { state: "connected", outcome: "contention", repetition: "sequential" },
 ] as const)(
-  "reports an unsaved pause through Stop settlement ($state, $outcome)",
-  async ({ state, outcome }) => {
+  "reports an unsaved pause through Stop settlement ($state, $outcome, $repetition)",
+  async ({ state, outcome, repetition }) => {
     const abort = createDeferred<{ status: string }>();
+    const repeatedAbort = createDeferred<{ status: string }>();
+    const abortRequest = vi
+      .fn()
+      .mockReturnValueOnce(abort.promise)
+      .mockReturnValue(repeatedAbort.promise);
     const host = makeChatHost({
       connected: state === "connected",
       chatRunId: state === "pending abort" || outcome !== "navigated" ? "active-run" : null,
       chatQueue: [queued("unsaved-pause", "Keep this queued", 1, "waiting-idle")],
       requestHandlers: {
-        "sessions.abort": abort.promise,
-        "chat.abort": abort.promise,
+        "sessions.abort": abortRequest,
+        "chat.abort": abortRequest,
         "chat.history": idleChatHistory(),
         "chat.send": ack("ok"),
       },
@@ -1856,6 +1865,22 @@ it.each([
     expect(host.pendingAbort?.runId).toBe(state === "pending abort" ? "active-run" : undefined);
     await flushChatQueueForEvent(host);
     expect(requestCalls(host.request, "chat.send")).toEqual([]);
+    let repeatedStop: Promise<void> | undefined;
+    if (repetition !== "none") {
+      if (repetition === "overlapping") {
+        repeatedStop = handleAbortChat(host, { scope: "session" });
+        expect(abortRequest).toHaveBeenCalledTimes(2);
+      }
+      abort.reject(new Error("Earlier Stop was rejected"));
+      await stopping;
+      expect(host.chatError).toContain("Earlier Stop was rejected");
+      expect(host.chatError).toContain("Keep this tab open; reloading may send these messages");
+      if (repetition === "sequential") {
+        repeatedStop = handleAbortChat(host, { scope: "session" });
+        expect(abortRequest).toHaveBeenCalledTimes(2);
+      }
+      expect(host.chatRunId).toBe("active-run");
+    }
     rejectedPause.mockRestore();
     if (outcome === "navigated") {
       host.sessionKey = "agent:main:another";
@@ -1874,16 +1899,18 @@ it.each([
     if (outcome === "denied") {
       host.hello = { ...host.hello!, auth: { ...host.hello!.auth!, scopes: ["operator.read"] } };
     }
-    const settlement = state === "pending abort" ? replayPendingChatAbort(host) : stopping;
+    const settlement =
+      repeatedStop ?? (state === "pending abort" ? replayPendingChatAbort(host) : stopping);
+    const response = repeatedStop ? repeatedAbort : abort;
     if (outcome === "replaced run") {
       host.chatRunId = "new-run";
       host.chatError = "New run error";
       host.lastError = "New run error";
     }
     if (outcome === "denied") {
-      abort.resolve({ status: "aborted" });
+      response.resolve({ status: "aborted" });
     } else {
-      abort.reject(
+      response.reject(
         outcome === "contention"
           ? new GatewayRequestError({
               code: "UNAVAILABLE",
@@ -1899,6 +1926,7 @@ it.each([
       expect(host.chatRunError).toBeFalsy();
     } else {
       expect(host.chatError).toContain("Queue paused for this page only");
+      expect(host.chatError?.split("Queue paused for this page only")).toHaveLength(2);
       expect(host.chatError).toContain("Keep this tab open; reloading may send these messages");
       expect(listStoredChatOutboxes(host)[0]?.queue[0]?.sendPaused).toBeUndefined();
       if (outcome === "contention") {

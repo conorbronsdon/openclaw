@@ -176,7 +176,11 @@ function setChatAbortError(state: ChatAbortRunState, error: string | null) {
   const pauseError = t("chat.queue.pauseStorageFailed");
   setChatError(
     state,
-    state.chatError === pauseError ? (error ? `${error}\n\n${pauseError}` : pauseError) : error,
+    state.chatError?.endsWith(pauseError)
+      ? error
+        ? `${error}\n\n${pauseError}`
+        : pauseError
+      : error,
   );
 }
 
