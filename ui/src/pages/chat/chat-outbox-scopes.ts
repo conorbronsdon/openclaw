@@ -4,7 +4,7 @@ import { outboxOwnerKey } from "../../lib/chat/outbox-owner-registry.ts";
 import { hasValidQueuedRoutingSessionKey } from "../../lib/chat/outbox-store-codec.ts";
 import {
   listStoredChatOutboxes,
-  readStoredChatOutbox,
+  readStoredChatOutboxResult,
   type StoredChatOutbox,
 } from "../../lib/chat/outbox-store-projection.ts";
 import type { StoredChatOutboxScope } from "../../lib/chat/outbox-store-scope.ts";
@@ -106,8 +106,8 @@ export function readChatOutboxLane(
   host: ChatHost,
   scope: StoredChatOutboxScope,
 ): StoredChatOutbox | null {
-  const stored = readStoredChatOutbox(host, scope);
-  const queue = chatOutboxOwner(host).snapshot(host, scope, stored?.queue ?? []);
+  const stored = readStoredChatOutboxResult(host, scope);
+  const queue = chatOutboxOwner(host).snapshot(host, scope, stored);
   return queue.length ? { ...scope, queue } : null;
 }
 

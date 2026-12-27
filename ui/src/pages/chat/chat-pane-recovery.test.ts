@@ -687,6 +687,12 @@ it("keeps unreadable queued content with its original conversation across pane n
   expect(state.chatQueue.map((item) => item.id)).toEqual(["original-queued"]);
   expect(parkedChatQueueRows(state)).toEqual(new Set(["original-queued"]));
   expect(unsavedChatQueueRows(state)).toEqual(new Set(["original-queued"]));
+  const writes = vi.spyOn(sessionStorage, "setItem");
+  cleanups.push(() => writes.mockRestore());
+  state.removeQueuedMessage("original-queued");
+  expect(state.chatError).toContain("Couldn’t confirm that your browser removed this message");
+  expect(state.chatQueue.map((item) => item.id)).toEqual(["original-queued"]);
+  expect(writes).not.toHaveBeenCalled();
   unreadable.mockRestore();
   collectChatOutboxes(state);
   expect(state.chatQueue.map((item) => item.id)).toEqual(["original-queued"]);

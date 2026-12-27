@@ -13,7 +13,6 @@ import {
   readStoredChatOutbox as read,
   readStoredChatOutboxResult,
   listStoredChatOutboxes as listOutboxes,
-  type StoredChatOutbox,
   listStoredChatOutboxesResult,
 } from "../../lib/chat/outbox-store-projection.ts";
 import {
@@ -111,6 +110,7 @@ function samePayloadInput(
         attachmentPayload: source.attachmentPayload,
         sendState: source.sendState,
         sendAttempts: source.sendAttempts,
+        sendPaused: source.sendPaused,
         orderKey: source.orderKey,
         sessionId: source.sessionId === undefined ? undefined : current.sessionId,
       },
@@ -209,32 +209,38 @@ class ChatOutboxGatewayOwner {
   }
   private locateResult(host: Host, id: string, result = listStoredChatOutboxesResult(host)) {
     if (result.status === "unavailable") {
-      const local = this.locateFromOutbox(host, id);
+      const local = this.locateFromOutbox(host, id, result);
       // Only explicit volatile or uncommitted staged custody can change without
       // reading storage. A projected durable row is not evidence of absence.
       return local && (this.volatile.has(id) || this.staged.get(local.item)?.active)
         ? local
         : ("storage-failed" as const);
     }
-    return this.locateFromOutbox(
-      host,
-      id,
-      result.outboxes.find(({ queue }) => queue.some((item) => item.id === id)),
-    );
+    return this.locateFromOutbox(host, id, {
+      status: "ready",
+      outbox: result.outboxes.find(({ queue }) => queue.some((item) => item.id === id)),
+    });
   }
-  private locateFromOutbox(host: Host, id: string, outbox?: StoredChatOutbox) {
+  private locateFromOutbox(
+    host: Host,
+    id: string,
+    stored: ReturnType<typeof readStoredChatOutboxResult>,
+  ) {
+    const outbox = stored.status === "ready" ? stored.outbox : undefined;
     const captured =
       outbox ?? this.volatile.get(id)?.scope ?? locateLocalOutboxItem(this.state(host), id)?.scope;
     if (!captured) {
       return undefined;
     }
     const scope = { sessionKey: captured.sessionKey, agentId: captured.agentId };
-    const item = this.snapshot(host, scope, outbox?.queue ?? []).find((row) => row.id === id);
+    const item = this.snapshot(host, scope, stored).find((row) => row.id === id);
     return item ? { item, scope, durable: outbox?.queue.find((row) => row.id === id) } : undefined;
   }
   locate(host: Host, id: string) {
     const result = this.locateResult(host, id);
-    return result === "storage-failed" ? this.locateFromOutbox(host, id) : result;
+    return result === "storage-failed"
+      ? this.locateFromOutbox(host, id, { status: "unavailable" })
+      : result;
   }
   private readLive(key: string, id: string, durable?: ChatQueueItem): LiveProjection | undefined {
     const entries = this.live.get(key);
@@ -275,10 +281,18 @@ class ChatOutboxGatewayOwner {
       }
     }
   }
-  snapshot(host: Host, scope: Scope, durable = read(host, scope)?.queue ?? []): ChatQueueItem[] {
+  snapshot(
+    host: Host,
+    scope: Scope,
+    stored = readStoredChatOutboxResult(host, scope),
+  ): ChatQueueItem[] {
     const key = storedChatOutboxScopeKey(scope);
     const state = this.state(host);
     const local = state.byScope.get(key)?.queue ?? [];
+    const durable =
+      stored.status === "ready"
+        ? (stored.outbox?.queue ?? [])
+        : local.filter((item) => state.durableSeen.has(item.id));
     const visible = durable.map((item) => {
       const pending = local.find((entry) => entry.id === item.id);
       const stage = pending && this.staged.get(pending);
@@ -324,12 +338,7 @@ class ChatOutboxGatewayOwner {
     const stored = readStoredChatOutboxResult(host, scope);
     const state = this.state(host);
     const scopeKey = storedChatOutboxScopeKey(scope);
-    const durable =
-      stored.status === "ready"
-        ? (stored.outbox?.queue ?? [])
-        : (state.byScope.get(scopeKey)?.queue.filter((item) => state.durableSeen.has(item.id)) ??
-          []);
-    const projected = this.snapshot(host, scope, durable);
+    const projected = this.snapshot(host, scope, stored);
     if (stored.status === "ready") {
       state.byScope.set(scopeKey, {
         scope,
@@ -627,7 +636,10 @@ class ChatOutboxGatewayOwner {
     if (this.ownerGatewayKey !== outboxOwnerKey(host)) {
       return null;
     }
-    const located = this.locate(host, source.id);
+    const located = this.locateResult(host, source.id);
+    if (located === "storage-failed") {
+      return located;
+    }
     if (!located || !samePayloadInput(source, located.item, update)) {
       return null;
     }
@@ -664,7 +676,10 @@ class ChatOutboxGatewayOwner {
         return outcome === "failed" ? "storage-failed" : outcome === "stale" ? null : outcome;
       }
     }
-    const latest = this.locate(host, source.id);
+    const latest = this.locateResult(host, source.id);
+    if (latest === "storage-failed") {
+      return "unverified";
+    }
     return latest && samePayloadInput(source, latest.item, update)
       ? this.keep(host, latest.scope, { ...latest.item, ...update })
       : "superseded";
@@ -997,29 +1012,34 @@ class ChatOutboxGatewayOwner {
     this.prune(host);
   }
   // Abort may run before a pane is enrolled. Read custody without creating a foreground projection.
-  retainedQueueIds(host: Composer, scope: Scope) {
+  retainedQueueItems(host: Composer, scope: Scope) {
     const key = storedChatOutboxScopeKey(scope);
     const stored = readStoredChatOutboxResult(host, scope);
-    const ids = new Set(
-      stored.status === "ready" ? stored.outbox?.queue.map((item) => item.id) : [],
+    const items = new Map(
+      stored.status === "ready" ? stored.outbox?.queue.map((item) => [item.id, item] as const) : [],
     );
-    const storedCount = ids.size;
+    const storedCount = items.size;
+    const retain = (item: ChatQueueItem) => {
+      if (!items.has(item.id)) {
+        items.set(item.id, item);
+      }
+    };
     for (const state of this.hosts.values()) {
-      state.byScope.get(key)?.queue.forEach((item) => ids.add(item.id));
+      state.byScope.get(key)?.queue.forEach(retain);
     }
-    for (const id of this.live.get(key)?.keys() ?? []) {
-      ids.add(id);
+    for (const { item } of this.live.get(key)?.values() ?? []) {
+      retain(item);
     }
     for (const entry of this.volatile.values()) {
       if (storedChatOutboxScopeKey(entry.scope) === key) {
-        ids.add(entry.item.id);
+        retain(entry.item);
       }
     }
-    return { ids, storedCount, status: stored.status };
+    return { items, storedCount, status: stored.status };
   }
   allItems(host: Host): ChatQueueItem[] {
     const durable = listOutboxes(host).flatMap((outbox) =>
-      this.snapshot(host, outbox, outbox.queue),
+      this.snapshot(host, outbox, { status: "ready", outbox }),
     );
     const local = [...this.state(host).byScope.values()].flatMap(({ queue }) => queue);
     const items = new Map(

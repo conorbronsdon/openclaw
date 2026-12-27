@@ -36,9 +36,9 @@ export function setChatQueuePaused(host: Host, paused: boolean, scope = paneScop
   }
   const key = pauseKey(host, scope);
   const owner = chatOutboxOwner(host);
-  const custody = owner.retainedQueueIds(host, scope);
-  const owned = custody.ids;
-  const retained = new Set([...owned, ...host.chatQueue.map((item) => item.id)]);
+  const custody = owner.retainedQueueItems(host, scope);
+  const owned = custody.items;
+  const retained = new Set([...owned.keys(), ...host.chatQueue.map((item) => item.id)]);
   const rows = new Set(
     [...(unpersistedParkedRows.get(key) ?? [])].filter(
       (id) => custody.status === "unavailable" || retained.has(id),
@@ -58,7 +58,9 @@ export function setChatQueuePaused(host: Host, paused: boolean, scope = paneScop
     });
   unpersistedParkedRows.set(key, rows);
   const updates = changes
-    .filter(({ item, sendPaused }) => owned.has(item.id) && item.sendPaused !== sendPaused)
+    .filter(
+      ({ item, sendPaused }) => owned.has(item.id) && owned.get(item.id)!.sendPaused !== sendPaused,
+    )
     .map(({ item, sendPaused }) => ({
       id: item.id,
       update: (entry: ChatQueueItem): ChatQueueItem => ({

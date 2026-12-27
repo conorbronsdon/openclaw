@@ -136,10 +136,13 @@ function observeQueueWarning(host: ReturnType<typeof makeChatHost>) {
       onQueueResume: () => resumeChatQueue(host),
     });
   });
-  return () => {
-    flush();
-    return view.container.querySelector(".chat-queue__paused-warning")?.textContent ?? null;
-  };
+  return Object.assign(
+    () => {
+      flush();
+      return view.container.querySelector(".chat-queue__paused-warning")?.textContent ?? null;
+    },
+    { container: view.container },
+  );
 }
 
 async function saveOffline(leaf: string | null | undefined, ...messages: string[]) {
@@ -2039,15 +2042,21 @@ it("warns and keeps a restored row parked when its queue cannot be read", async 
   ]);
 });
 
-it.each(["refused", "unverified"] as const)(
+it.each(["refused", "unverified", "unverified-stop"] as const)(
   "keeps stopped follow-ups paused across reload until Resume and preserves removal (%s write)",
   async (failure) => {
     const requestHandlers = {
-      "sessions.abort": { status: "aborted" },
+      "sessions.abort": () => {
+        if (failure === "unverified-stop") {
+          throw new Error("Stop was rejected");
+        }
+        return { status: "aborted" };
+      },
       "chat.history": idleChatHistory(),
       "chat.send": ack("ok"),
     };
     const host = makeChatHost({
+      chatRunId: failure === "unverified-stop" ? "active-run" : null,
       chatQueue: [
         queued("removed", "Do not send", 1, "waiting-idle"),
         queued("kept", "Resume this follow-up", 2, "waiting-idle"),
@@ -2072,7 +2081,10 @@ it.each(["refused", "unverified"] as const)(
     unsubscribe();
 
     reloadChatDocumentStorage([]);
-    const restored = makeChatHost({ requestHandlers });
+    const restored = makeChatHost({
+      requestHandlers,
+      chatRunId: failure === "unverified-stop" ? "active-run" : null,
+    });
     onTestFinished(chatOutboxOwner(restored).subscribe(restored));
     const warning = observeQueueWarning(restored);
     await resumeStoredChatOutboxes(restored);
@@ -2110,6 +2122,17 @@ it.each(["refused", "unverified"] as const)(
     expect(requestCalls(restored.request, "chat.send")).toEqual([]);
     rejectedResume.mockRestore();
     rejectedRead.mockRestore();
+    if (failure === "unverified-stop") {
+      expect(restored.chatRunId).toBe("active-run");
+      expect(restored.chatQueue[0]?.sendPaused).toBe(true);
+      await handleAbortChat(restored, { scope: "session" });
+      expect(restored.chatRunId).toBe("active-run");
+      expect(restored.chatError).toContain("Stop was rejected");
+      expect(listStoredChatOutboxes(restored)[0]?.queue[0]?.sendPaused).toBe(true);
+      expect(parkedChatQueueRows(restored)).toEqual(new Set(["kept"]));
+      expect(requestCalls(restored.request, "chat.send")).toEqual([]);
+      return;
+    }
     await resumeStoredChatOutboxes(restored);
     await flushChatQueueForEvent(restored);
     expect(requestCalls(restored.request, "chat.send")).toEqual([]);
@@ -3921,4 +3944,57 @@ it("retains the reload warning when a different message is sent after an unsaved
     { message: "Send a different message" },
     { message: "Keep this queued" },
   ]);
+});
+
+it("exposes unsaved pause recovery for a submitted settings wait", async () => {
+  const host = makeChatHost({
+    chatRunId: "active-run",
+    chatMessage: "Follow up after settings",
+    requestHandlers: {
+      "sessions.abort": { status: "aborted" },
+      "chat.history": idleChatHistory(),
+      "chat.send": ack("ok"),
+    },
+  });
+  admitAndSubscribe(host);
+  const warning = observeQueueWarning(host);
+  const patch = createDeferred<Awaited<ReturnType<typeof host.sessions.patch>>>();
+  vi.spyOn(host.sessions, "patch").mockReturnValue(patch.promise);
+  const selection = patchChatSessionSettings(host, host.sessionKey, { model: "openai/test-model" });
+  const send = handleSendChat(host, undefined, { followUpMode: "steer" });
+  const receipt = {
+    ok: true as const,
+    path: "",
+    key: host.sessionKey,
+    entry: { sessionId: "main" },
+  };
+  let restoreStorage = () => {};
+  try {
+    await waitForFast(() => expect(host.chatQueue[0]?.sendState).toBe("waiting-model"));
+    const item = host.chatQueue[0]!;
+    expect(item.sendAttempts ?? 0).toBe(0);
+    expect(shouldRenderQueuedSendInThread(item)).toBe(true);
+    const refused = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    });
+    restoreStorage = () => refused.mockRestore();
+    await handleAbortChat(host, { scope: "session", preserveDraft: true });
+    expect(unsavedChatQueueRows(host)?.has(item.id)).toBe(true);
+    expect(warning()).toContain("Keep this tab open; reloading may send these messages");
+    expect(
+      warning.container.querySelector<HTMLButtonElement>(".chat-queue__resume")?.disabled,
+    ).toBe(false);
+    expect(warning.container.querySelectorAll("[data-chat-queue-item]")).toHaveLength(0);
+    refused.mockRestore();
+    patch.resolve(receipt);
+    await Promise.all([selection, send]);
+    expect(requestCalls(host.request, "chat.send")).toEqual([]);
+    resumeChatQueue(host);
+    await waitForFast(() => expect(requestCalls(host.request, "chat.send")).toHaveLength(1));
+  } finally {
+    restoreStorage();
+    patch.resolve(receipt);
+    await Promise.allSettled([selection, send]);
+    setChatQueuePaused(host, false);
+  }
 });

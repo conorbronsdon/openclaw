@@ -185,13 +185,23 @@ export function renderChatQueueSolid(props: ChatQueueProps) {
       offered: visibleQueue().filter(isMovableChatQueueItem).length > 1,
     };
   });
-  const pausedCount = createMemo(
-    () => visibleQueue().filter((item) => props.pausedQueueIds?.has(item.id)).length,
+  const pausedQueue = createMemo(() =>
+    props.queue.filter(
+      (item) =>
+        props.pausedQueueIds?.has(item.id) &&
+        !item.pendingRunId &&
+        !item.sendAttempts &&
+        item.sendState !== "submitting" &&
+        item.sendState !== "sending" &&
+        item.sendState !== "executing-command",
+    ),
   );
-  const mixedPause = () => pausedCount() > 0 && pausedCount() < visibleQueue().length;
+  const pausedCount = () => pausedQueue().length;
+  const mixedPause = () =>
+    pausedCount() > 0 && visibleQueue().some((item) => !props.pausedQueueIds?.has(item.id));
   const unsavedPause = createMemo(() =>
     props.unsavedPausedQueueIds?.size
-      ? visibleQueue().some((item) => props.unsavedPausedQueueIds?.has(item.id))
+      ? pausedQueue().some((item) => props.unsavedPausedQueueIds?.has(item.id))
       : false,
   );
   const pausedLabel = () =>
@@ -225,7 +235,7 @@ export function renderChatQueueSolid(props: ChatQueueProps) {
   });
   return (
     <>
-      {visibleQueue().length > 0 ? (
+      {visibleQueue().length > 0 || pausedCount() > 0 ? (
         <div class="chat-queue" role="status" aria-live="polite">
           {globalState()?.tone === "paused" || unsavedPause() ? (
             <div

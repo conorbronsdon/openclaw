@@ -10,9 +10,11 @@ import {
   subscribeStoredChatOutboxChanges,
   storageTargetForComposer,
 } from "../../lib/chat/outbox-store.ts";
+import { getChatAttachmentDataUrl } from "./attachment-payload-store.ts";
 import { createStagedAttachment } from "./chat-delivery-attachments.test-support.ts";
 import { makeChatHost, requestCalls } from "./chat-host.test-support.ts";
 import { chatOutboxOwner } from "./chat-outbox-owner.ts";
+import { createTestChatPane } from "./chat-pane.test-support.ts";
 import { updateQueuedMessage } from "./chat-queue.ts";
 import { prepareQueuedChatPayload } from "./chat-send-queue-runtime.ts";
 import { handleSendChat } from "./chat-send-submit.ts";
@@ -206,6 +208,55 @@ it("adopts a surviving preview while independent copies race with transport", as
       sendAttempts: 1,
     });
     expect(write).toHaveBeenCalledTimes(2);
+  } finally {
+    release.resolve();
+    await Promise.allSettled(pending);
+    stop();
+  }
+});
+
+it("keeps Edit usable when Stop completes during attachment hydration", async () => {
+  const { host: seed, item } = await copiedQueue("paused-hydration", "waiting-idle");
+  seed.request.mockImplementation(async (method) =>
+    method === "sessions.abort" ? { status: "aborted" } : {},
+  );
+  const started = createDeferred();
+  const release = createDeferred();
+  const read = payloadRead.readOutboxPayload;
+  vi.spyOn(payloadRead, "readOutboxPayload").mockImplementationOnce(async (...args) => {
+    const result = await read(...args);
+    started.resolve();
+    await release.promise;
+    return result;
+  });
+  const pending: Array<ReturnType<typeof prepareOutboxPayload>> = [];
+  const prepare = payloadPreparation.prepareOutboxPayload;
+  vi.spyOn(payloadPreparation, "prepareOutboxPayload").mockImplementation((...args) => {
+    const result = prepare(...args);
+    pending.push(result);
+    return result;
+  });
+  const { pane, state } = createTestChatPane({ client: seed.client! });
+  state.settings = { ...state.settings, ...seed.settings };
+  pane.setPaneSessionKey(seed.sessionKey);
+  const owner = chatOutboxOwner(state);
+  const stop = owner.subscribe(state);
+  try {
+    expect(pending).toHaveLength(1);
+    await started.promise;
+    expect(getChatAttachmentDataUrl(state.chatQueue[0]!.attachments![0]!)).toBeNull();
+    await state.handleAbortChat({ scope: "session" });
+    expect(state.chatQueue[0]?.sendPaused).toBe(true);
+    expect(pending).toHaveLength(1);
+    release.resolve();
+    await Promise.all(pending);
+    state.editQueuedChatMessage(item.id);
+    expect(state.chatQueuedEdit?.id).toBe(item.id);
+    expect(getChatAttachmentDataUrl(state.chatQueuedEdit!.attachments[0]!)).toBe(
+      "data:text/plain;base64,Y29waWVkIGJ5dGVz",
+    );
+    expect(state.chatQueue[0]?.sendPaused).toBe(true);
+    expect(requestCalls(seed.request, "chat.send")).toEqual([]);
   } finally {
     release.resolve();
     await Promise.allSettled(pending);
@@ -440,24 +491,38 @@ it("rejects public payload adoption after the gateway owner changes", async () =
   expect(owner.adoptPayload(host, item, ready.update)).toBeNull();
 });
 
-it("reports a refused payload adoption write without replacing its source", async () => {
-  const { host, owner, item } = await copiedQueue("refused-adoption");
-  const ready = await prepareOutboxPayload(host, item);
-  if (ready.status !== "ready") {
-    throw new Error("Expected prepared copy");
-  }
-  const key = storageTargetForComposer(host).key;
-  const before = sessionStorage.getItem(key);
-  const set = sessionStorage.setItem.bind(sessionStorage);
-  vi.spyOn(sessionStorage, "setItem").mockImplementation((target, value) => {
-    if (target === key) {
-      throw new DOMException("Storage unavailable", "QuotaExceededError");
+it.each(["write", "read"] as const)(
+  "reports a refused payload adoption %s without replacing its source",
+  async (failure) => {
+    const { host, owner, item } = await copiedQueue("refused-adoption");
+    const ready = await prepareOutboxPayload(host, item);
+    if (ready.status !== "ready") {
+      throw new Error("Expected prepared copy");
     }
-    set(target, value);
-  });
-  expect(owner.adoptPayload(host, item, ready.update)).toBe("storage-failed");
-  expect(sessionStorage.getItem(key)).toBe(before);
-});
+    const key = storageTargetForComposer(host).key;
+    const before = sessionStorage.getItem(key);
+    const set = sessionStorage.setItem.bind(sessionStorage);
+    const get = sessionStorage.getItem.bind(sessionStorage);
+    const writes = vi.spyOn(sessionStorage, "setItem").mockImplementation((target, value) => {
+      if (failure === "write" && target === key) {
+        throw new DOMException("Storage unavailable", "QuotaExceededError");
+      }
+      set(target, value);
+    });
+    const reads = vi.spyOn(sessionStorage, "getItem").mockImplementation((target) => {
+      if (failure === "read" && target === key) {
+        throw new DOMException("Storage unavailable", "SecurityError");
+      }
+      return get(target);
+    });
+    expect(owner.adoptPayload(host, item, ready.update)).toBe("storage-failed");
+    if (failure === "read") {
+      expect(writes).not.toHaveBeenCalled();
+    }
+    reads.mockRestore();
+    expect(sessionStorage.getItem(key)).toBe(before);
+  },
+);
 
 it("keeps a replacement made during payload adoption distinct from a storage failure", async () => {
   const { host, owner, item, scope } = await copiedQueue("adoption-replacement");
