@@ -423,18 +423,23 @@ export async function handleAbortChat(host: ChatAbortHost, opts?: ChatAbortOptio
   const scope = resolveStoredUiConversationIdentity(host, host.sessionKey);
   chatOutboxOwner(host).admissions.cancelRequests(host, { sessionKey: host.sessionKey });
   const queuePauseSaved = setChatQueuePaused(host, true, scope);
-  if (!queuePauseSaved) {
-    setChatError(host, t("chat.queue.pauseStorageFailed"));
-  }
   const disconnectedIntent =
     !host.connected && host.client ? currentChatAbortIntent(host, host.client) : null;
   const pendingAbort =
     disconnectedIntent?.runId && disconnectedIntent.recoveryScope ? disconnectedIntent : null;
   if (!host.connected && !pendingAbort) {
-    if (queuePauseSaved) {
-      setChatError(host, t("chat.questions.disconnected"));
-    }
+    setChatError(
+      host,
+      t(
+        queuePauseSaved
+          ? "chat.questions.disconnected"
+          : "chat.queue.disconnectedPauseStorageFailed",
+      ),
+    );
     return;
+  }
+  if (!queuePauseSaved) {
+    setChatError(host, t("chat.queue.pauseStorageFailed"));
   }
   if (!opts?.preserveDraft) {
     if (!clearSubmittedChatInput(host)) {

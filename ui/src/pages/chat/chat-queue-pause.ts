@@ -36,26 +36,26 @@ export function setChatQueuePaused(host: Host, paused: boolean, scope = paneScop
   }
   const key = pauseKey(host, scope);
   const owner = chatOutboxOwner(host);
-  const owned = owner.retainedQueueIds(host, scope);
+  const custody = owner.retainedQueueIds(host, scope);
+  const owned = custody.ids;
   const retained = new Set([...owned, ...host.chatQueue.map((item) => item.id)]);
   const rows = new Set(
-    [...(unpersistedParkedRows.get(key) ?? [])].filter((id) => retained.has(id)),
+    [...(unpersistedParkedRows.get(key) ?? [])].filter(
+      (id) => custody.status === "unavailable" || retained.has(id),
+    ),
   );
   const changes = host.chatQueue
     .filter((item) => chatOutboxItemMatchesPane(host, scope, item))
-    .map((item) => ({
-      item,
-      sendPaused: paused && !item.sendAttempts && !IN_FLIGHT.has(item.sendState) ? true : undefined,
-    }));
-  if (paused) {
-    for (const { item, sendPaused } of changes) {
-      if (sendPaused) {
+    .map((item) => {
+      const sendPaused =
+        paused && !item.sendAttempts && !IN_FLIGHT.has(item.sendState) ? true : undefined;
+      if (paused ? sendPaused : item.sendPaused) {
         rows.add(item.id);
-      } else {
+      } else if (paused) {
         rows.delete(item.id);
       }
-    }
-  }
+      return { item, sendPaused };
+    });
   unpersistedParkedRows.set(key, rows);
   const updates = changes
     .filter(({ item, sendPaused }) => owned.has(item.id) && item.sendPaused !== sendPaused)
@@ -66,7 +66,8 @@ export function setChatQueuePaused(host: Host, paused: boolean, scope = paneScop
         sendPaused: sendPaused ? true : undefined,
       }),
     }));
-  const applied = !updates.length || owner.update(host, updates) !== null;
+  const applied =
+    custody.status === "ready" && (!updates.length || owner.update(host, updates) !== null);
   if (applied) {
     for (const { item } of changes) {
       if (!paused || owned.has(item.id)) {

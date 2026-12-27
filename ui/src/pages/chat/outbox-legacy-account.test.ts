@@ -181,6 +181,36 @@ it("delivers a stored v4 input that predates failure retirement markers", async 
   await resume(host);
   expect(host.chatQueue).toMatchObject([{ id: legacy.id, text: legacy.text, sendState: "failed" }]);
   expect(requestCalls(host.request, "chat.send")).toHaveLength(0);
+  const beforePause = host.chatQueue[0]!;
+  expect(beforePause.sendPaused).toBeUndefined();
+  expect(
+    updateStoredChatComposerQueueItems(
+      host,
+      scope.sessionKey,
+      [{ expected: beforePause, next: { ...beforePause, sendPaused: true } }],
+      scope.agentId,
+    ),
+  ).toBe("committed");
+  const saved = sessionStorage.getItem(target.key)!;
+  expect(JSON.parse(saved)).toMatchObject({ version: 4 });
+  vi.stubGlobal("sessionStorage", createStorageMock());
+  sessionStorage.setItem(target.key, saved);
+  const restored = loadChatComposerState(host, host.sessionKey).snapshot!.queue[0]!;
+  expect(restored).toMatchObject({
+    id: legacy.id,
+    text: legacy.text,
+    sendRunId: "legacy-run",
+    sendState: "failed",
+    sendPaused: true,
+  });
+  expect(
+    updateStoredChatComposerQueueItems(
+      host,
+      scope.sessionKey,
+      [{ expected: restored, next: { ...restored, sendPaused: undefined } }],
+      scope.agentId,
+    ),
+  ).toBe("committed");
   await retry(host, legacy.id, { source: "user" });
   expect(requestCalls(host.request, "chat.send")).toEqual([
     ["chat.send", expect.objectContaining({ message: legacy.text }), expect.anything()],

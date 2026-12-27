@@ -11,6 +11,7 @@ import {
 import { sameQueuedDeliveryVersion } from "../../lib/chat/outbox-store-codec.ts";
 import {
   readStoredChatOutbox as read,
+  readStoredChatOutboxResult,
   listStoredChatOutboxes as listOutboxes,
   type StoredChatOutbox,
   listStoredChatOutboxesResult,
@@ -973,9 +974,12 @@ class ChatOutboxGatewayOwner {
     this.prune(host);
   }
   // Abort may run before a pane is enrolled. Read custody without creating a foreground projection.
-  retainedQueueIds(host: Composer, scope: Scope): ReadonlySet<string> {
+  retainedQueueIds(host: Composer, scope: Scope) {
     const key = storedChatOutboxScopeKey(scope);
-    const ids = new Set(read(host, scope)?.queue.map((item) => item.id));
+    const stored = readStoredChatOutboxResult(host, scope);
+    const ids = new Set(
+      stored.status === "ready" ? stored.outbox?.queue.map((item) => item.id) : [],
+    );
     for (const state of this.hosts.values()) {
       state.byScope.get(key)?.queue.forEach((item) => ids.add(item.id));
     }
@@ -987,7 +991,7 @@ class ChatOutboxGatewayOwner {
         ids.add(entry.item.id);
       }
     }
-    return ids;
+    return { ids, status: stored.status };
   }
   allItems(host: Host): ChatQueueItem[] {
     const durable = listOutboxes(host).flatMap((outbox) =>

@@ -575,7 +575,7 @@ it.each(["chip", "roster"] as const)(
       sidebar.sessionOrganizer.saveCollapsedSessionSections(new Set(["agent:main:recent"]));
       const frames: FrameRequestCallback[] = [];
       const sessionData = getAppSidebarOwner(sidebar.hostElement)!.sessionData;
-      const requestUpdate = sessionData.requestSessionDataUpdate;
+      const requestSessionDataUpdate = sessionData.requestSessionDataUpdate;
       const heldUpdates = vi
         .spyOn(sessionData, "requestSessionDataUpdate")
         .mockImplementation(() => {
@@ -583,7 +583,7 @@ it.each(["chip", "roster"] as const)(
             .spyOn(globalThis, "requestAnimationFrame")
             .mockImplementation((callback) => frames.push(callback));
           try {
-            requestUpdate();
+            requestSessionDataUpdate();
           } finally {
             heldFrame.mockRestore();
           }

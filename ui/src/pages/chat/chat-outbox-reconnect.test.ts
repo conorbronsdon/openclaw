@@ -1837,6 +1837,11 @@ it.each(["connected", "offline", "pending abort"] as const)(
     });
     const stopping = handleAbortChat(host, { scope: "session" });
     expect(host.chatError).toContain("Queue paused for this page only");
+    if (state === "offline") {
+      expect(host.chatError).toContain("Stop couldn’t reach");
+      expect(host.chatError).toContain("Reconnect and try Stop again");
+      expect(requestCalls(host.request, "sessions.abort")).toEqual([]);
+    }
     expect(host.pendingAbort?.runId).toBe(state === "pending abort" ? "active-run" : undefined);
     await flushChatQueueForEvent(host);
     expect(requestCalls(host.request, "chat.send")).toEqual([]);
@@ -1851,48 +1856,118 @@ it.each(["connected", "offline", "pending abort"] as const)(
   },
 );
 
-it("keeps stopped follow-ups paused across reload until Resume and preserves removal", async () => {
+it("warns and keeps a restored row parked when its queue cannot be read", async () => {
   const requestHandlers = {
     "sessions.abort": { status: "aborted" },
     "chat.history": idleChatHistory(),
     "chat.send": ack("ok"),
   };
-  const host = makeChatHost({
-    chatQueue: [
-      queued("removed", "Do not send", 1, "waiting-idle"),
-      queued("kept", "Resume this follow-up", 2, "waiting-idle"),
-    ],
+  const seed = makeChatHost({
+    chatQueue: [queued("restored", "Keep this restored input", 1, "waiting-idle")],
     requestHandlers,
   });
-  admitHostQueueItems(host);
-  const unsubscribe = chatOutboxOwner(host).subscribe(host);
-  await handleAbortChat(host, { scope: "session" });
-  expect(removeQueuedMessage(host, "removed", { discard: true })).toBe("removed");
-  unsubscribe();
-
+  admitHostQueueItems(seed);
+  const rows = listStoredChatOutboxes(seed)[0]!.queue;
   reloadChatDocumentStorage([]);
-  const restored = makeChatHost({ requestHandlers });
-  onTestFinished(chatOutboxOwner(restored).subscribe(restored));
-  await resumeStoredChatOutboxes(restored);
-  await flushChatQueueForEvent(restored);
-
-  expect(requestCalls(restored.request, "chat.send")).toEqual([]);
-  expect(restored.chatQueue.map((item) => item.text)).toEqual(["Resume this follow-up"]);
-  const rejectedResume = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => {
-    throw new DOMException("exceeded the quota", "QuotaExceededError");
+  const host = makeChatHost({ chatQueue: rows, requestHandlers });
+  const unreadable = vi.spyOn(sessionStorage, "getItem").mockImplementation(() => {
+    throw new DOMException("Storage is unavailable", "SecurityError");
   });
-  resumeChatQueue(restored);
-  await resumeStoredChatOutboxes(restored);
-  expect(requestCalls(restored.request, "chat.send")).toEqual([]);
-  rejectedResume.mockRestore();
-  resumeChatQueue(restored);
-  await waitForFast(() => expect(restored.chatQueue).toEqual([]));
-  await resumeStoredChatOutboxes(restored);
-  expect(requestCalls(restored.request, "chat.send").map(([, params]) => params)).toMatchObject([
-    { message: "Resume this follow-up" },
+  await handleAbortChat(host, { scope: "session" });
+  expect(host.chatError).toContain("Queue paused for this page only");
+  unreadable.mockRestore();
+  onTestFinished(chatOutboxOwner(host).subscribe(host));
+  await resumeStoredChatOutboxes(host);
+  await flushChatQueueForEvent(host);
+  expect(requestCalls(host.request, "chat.send")).toEqual([]);
+  expect(listStoredChatOutboxes(host)[0]?.queue[0]?.sendPaused).toBeUndefined();
+  resumeChatQueue(host);
+  await waitForFast(() => expect(host.chatQueue).toEqual([]));
+  expect(requestCalls(host.request, "chat.send").map(([, params]) => params)).toMatchObject([
+    { message: "Keep this restored input" },
   ]);
-  expect(listStoredChatOutboxes(restored)).toEqual([]);
 });
+
+it.each(["refused", "unverified"] as const)(
+  "keeps stopped follow-ups paused across reload until Resume and preserves removal (%s write)",
+  async (failure) => {
+    const requestHandlers = {
+      "sessions.abort": { status: "aborted" },
+      "chat.history": idleChatHistory(),
+      "chat.send": ack("ok"),
+    };
+    const host = makeChatHost({
+      chatQueue: [
+        queued("removed", "Do not send", 1, "waiting-idle"),
+        queued("kept", "Resume this follow-up", 2, "waiting-idle"),
+      ],
+      requestHandlers,
+    });
+    admitHostQueueItems(host);
+    const unsubscribe = chatOutboxOwner(host).subscribe(host);
+    await handleAbortChat(host, { scope: "session" });
+    expect(JSON.parse(sessionStorage.getItem(storageTargetForComposer(host).key)!)).toMatchObject({
+      version: 4,
+      sessions: {
+        [storedChatOutboxScopeKey(captureChatOutboxAdmission(host, host.sessionKey).scope)]: {
+          queue: [
+            { id: "removed", sendPaused: true },
+            { id: "kept", sendPaused: true },
+          ],
+        },
+      },
+    });
+    expect(removeQueuedMessage(host, "removed", { discard: true })).toBe("removed");
+    unsubscribe();
+
+    reloadChatDocumentStorage([]);
+    const restored = makeChatHost({ requestHandlers });
+    onTestFinished(chatOutboxOwner(restored).subscribe(restored));
+    await resumeStoredChatOutboxes(restored);
+    await flushChatQueueForEvent(restored);
+
+    expect(requestCalls(restored.request, "chat.send")).toEqual([]);
+    expect(restored.chatQueue.map((item) => item.text)).toEqual(["Resume this follow-up"]);
+    const key = storageTargetForComposer(restored).key;
+    const get = sessionStorage.getItem.bind(sessionStorage);
+    const set = sessionStorage.setItem.bind(sessionStorage);
+    let readUnavailable = false;
+    const rejectedRead = vi.spyOn(sessionStorage, "getItem").mockImplementation((target) => {
+      if (target === key && readUnavailable) {
+        throw new DOMException("Storage is unavailable", "SecurityError");
+      }
+      return get(target);
+    });
+    const rejectedResume = vi
+      .spyOn(sessionStorage, "setItem")
+      .mockImplementation((target, value) => {
+        if (failure === "refused") {
+          throw new DOMException("exceeded the quota", "QuotaExceededError");
+        }
+        set(target, value);
+        if (target === key) {
+          readUnavailable = true;
+        }
+      });
+    resumeChatQueue(restored);
+    const resumeError = restored.chatError;
+    await resumeStoredChatOutboxes(restored);
+    expect(requestCalls(restored.request, "chat.send")).toEqual([]);
+    rejectedResume.mockRestore();
+    rejectedRead.mockRestore();
+    await resumeStoredChatOutboxes(restored);
+    await flushChatQueueForEvent(restored);
+    expect(requestCalls(restored.request, "chat.send")).toEqual([]);
+    expect(resumeError).toContain("Try Resume again");
+    resumeChatQueue(restored);
+    await waitForFast(() => expect(restored.chatQueue).toEqual([]));
+    await resumeStoredChatOutboxes(restored);
+    expect(requestCalls(restored.request, "chat.send").map(([, params]) => params)).toMatchObject([
+      { message: "Resume this follow-up" },
+    ]);
+    expect(listStoredChatOutboxes(restored)).toEqual([]);
+  },
+);
 
 it("replays attempted durable and memory-only sends FIFO with their original keys", async () => {
   const attempted = (id: string, createdAt: number, text = `Attempted ${id}`): ChatQueueItem => ({
