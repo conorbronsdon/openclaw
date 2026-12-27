@@ -134,7 +134,10 @@ export function projectChatOutboxItem(item: ChatQueueItem, local: ChatQueueItem)
     );
   }
   for (const key of ["sendSubmittedAtMs", "sendRequestStartedAtMs"] as const) {
-    if (typeof local[key] === "number") {
+    if (
+      typeof local[key] === "number" &&
+      (key !== "sendRequestStartedAtMs" || (item.sendAttempts ?? 0) === (local.sendAttempts ?? 0))
+    ) {
       projected[key] = local[key];
     }
   }
