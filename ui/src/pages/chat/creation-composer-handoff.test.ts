@@ -4,10 +4,12 @@ import { createDeferred } from "../../../../test/helpers/promise.ts";
 import { listStoredChatOutboxes } from "../../lib/chat/outbox-store-projection.ts";
 import { captureChatOutboxAdmission } from "../../lib/chat/outbox-store.ts";
 import { createTestGatewayClient } from "../../test-helpers/gateway-client.ts";
+import { waitForFast } from "../../test-helpers/wait-for.ts";
 import type { CreationComposerTransfer } from "../new-session/creation-composer.ts";
-import { makeChatHost } from "./chat-host.test-support.ts";
+import { makeChatHost, requestCalls, requireRecord } from "./chat-host.test-support.ts";
 import { scheduleStoredChatOutboxDrain } from "./chat-outbox-drain.ts";
 import { chatOutboxOwner } from "./chat-outbox-owner.ts";
+import { idleChatHistory } from "./chat-outbox-recovery.test-support.ts";
 import * as actions from "./chat-send-actions.ts";
 import { finishChatDeliveryAdmission } from "./chat-send-queue-state.ts";
 import { ChatAttachmentReadLifecycle } from "./components/chat-attachment-reads.ts";
@@ -20,6 +22,7 @@ import { admitCreatedComposerQueue } from "./creation-composer-handoff.ts";
 import { connectCreatedComposerQueue } from "./creation-composer-recovery.ts";
 import { useChatSendBrowserFixture } from "./outbox-browser.test-support.ts";
 import * as payloads from "./outbox-payloads.ts";
+import { handleAbortChat } from "./run-lifecycle.ts";
 
 useChatSendBrowserFixture();
 
@@ -69,8 +72,8 @@ function connectQueue(
   return context;
 }
 
-function fixture() {
-  const host = makeChatHost({ sessionKey: "agent:main:canonical-created", requestHandlers: {} });
+function fixture(requestHandlers: Record<string, unknown> = {}) {
+  const host = makeChatHost({ sessionKey: "agent:main:canonical-created", requestHandlers });
   const resume = vi.spyOn(actions, "resumeStoredChatOutboxes").mockResolvedValue();
   const admission = captureChatOutboxAdmission(host, host.sessionKey);
   const owner = chatOutboxOwner(host);
@@ -142,21 +145,118 @@ it.each(["initial rejection", "payload failure"])("holds followers after %s", as
   }
 });
 
-it("blocks fresh and background delivery from overtaking asynchronous attachment admission", async () => {
-  const { host, owner, scope, keepLater } = fixture();
-  const prepared = deferPayload();
-  const adoption = admitCreatedComposerQueue(host, transfer());
-  expect(owner.admissions.has(scope)).toBe(true);
-  const later = keepLater({ sendRunId: "new-run", sendAttempts: 0 });
-  expect(finishChatDeliveryAdmission(host, later, "durable")).toBe("pending");
-  const send = vi.fn(async () => "sent" as const);
-  await scheduleStoredChatOutboxDrain(host, scope, { sendQueuedChatMessage: send });
-  expect(send).not.toHaveBeenCalled();
-  prepared.resolve({ status: "ready", update: {} });
-  await adoption;
-  expect(owner.admissions.has(scope)).toBe(false);
-  expect(owner.snapshot(host, scope).map((item) => item.id)).toEqual(["first", "second", "later"]);
-});
+it.each([false, true])(
+  "blocks fresh and background delivery from overtaking asynchronous attachment admission (stopped=%s)",
+  async (stopped) => {
+    const { host, owner, scope, keepLater, resume } = fixture({
+      "sessions.abort": { status: "aborted" },
+      "chat.history": {
+        ...idleChatHistory("agent:main:canonical-created"),
+        sessionId: "created-session",
+      },
+      "chat.send": (params: unknown) => ({
+        runId: requireRecord(params, "send").idempotencyKey,
+        status: "ok",
+      }),
+    });
+    host.currentSessionId = "created-session";
+    onTestFinished(owner.subscribe(host));
+    const input = transfer({ sessionId: "created-session" });
+    input.inputs[0]!.attachments = [
+      {
+        id: "source",
+        fileName: "source.txt",
+        mimeType: "text/plain",
+        sizeBytes: 21,
+        dataUrl: "data:text/plain;base64,Y29tcGxldGUgc291cmNlIGJ5dGVz",
+      },
+    ];
+    const prepared = createDeferred();
+    const release = createDeferred();
+    const prepare = payloads.prepareOutboxPayload;
+    vi.spyOn(payloads, "prepareOutboxPayload").mockImplementationOnce(async (...args) => {
+      const result = await prepare(...args);
+      expect(result.status).toBe("ready");
+      prepared.resolve();
+      await release.promise;
+      return result;
+    });
+    const adoption = admitCreatedComposerQueue(host, input);
+    await prepared.promise;
+    expect(owner.admissions.has(scope)).toBe(true);
+    const later = keepLater({ sendRunId: "new-run", sendAttempts: 0 });
+    expect(finishChatDeliveryAdmission(host, later, "durable")).toBe("pending");
+    const send = vi.fn(async () => "sent" as const);
+    await scheduleStoredChatOutboxDrain(host, scope, { sendQueuedChatMessage: send });
+    expect(send).not.toHaveBeenCalled();
+    if (stopped) {
+      await handleAbortChat(host, { scope: "session" });
+    }
+    release.resolve();
+    expect(await adoption).toBe(true);
+    expect(owner.admissions.has(scope)).toBe(false);
+    expect(owner.snapshot(host, scope).map((item) => item.id)).toEqual([
+      "first",
+      "second",
+      "later",
+    ]);
+    expect(listStoredChatOutboxes(host)[0]!.queue.map((item) => Boolean(item.sendPaused))).toEqual([
+      stopped,
+      stopped,
+      stopped,
+    ]);
+    expect(input.complete).toHaveBeenCalledOnce();
+    expect(requestCalls(host.request, "chat.send")).toEqual([]);
+    resume.mockRestore();
+    actions.resumeChatQueue(host);
+    await waitForFast(() => expect(host.chatQueue).toEqual([]));
+    const sent = requestCalls(host.request, "chat.send").map(([, params]) =>
+      requireRecord(params, "send"),
+    );
+    expect(sent.map((params) => params.message)).toEqual([
+      "first follower",
+      "second follower",
+      "later input",
+    ]);
+    expect(sent[0]?.attachments).toMatchObject([
+      { fileName: "source.txt", content: "Y29tcGxldGUgc291cmNlIGJ5dGVz" },
+    ]);
+    expect(listStoredChatOutboxes(host)).toEqual([]);
+  },
+);
+
+it.each(["text", "destination", "removal"] as const)(
+  "does not admit stale transfer payload after %s changes",
+  async (change) => {
+    const { host, owner, scope } = fixture();
+    const input = transfer();
+    input.inputs = input.inputs.slice(0, 1);
+    const prepared = deferPayload();
+    const retire = vi.spyOn(payloads, "retireOutboxPayload");
+    const adoption = admitCreatedComposerQueue(host, input);
+    if (change === "removal") {
+      expect(owner.remove(host, "first", { discard: true })).not.toBeNull();
+    } else {
+      owner.change(host, "first", (item) =>
+        change === "text"
+          ? { ...item, text: "Changed input" }
+          : { ...item, routingSessionKey: "agent:main:other" },
+      );
+    }
+    prepared.resolve({ status: "ready", update: {} });
+    await adoption;
+    expect(listStoredChatOutboxes(host)).toEqual([]);
+    expect(retire).toHaveBeenCalledOnce();
+    if (change === "removal") {
+      expect(owner.snapshot(host, scope)).toEqual([]);
+      expect(owner.admissions.has(scope)).toBe(false);
+    } else {
+      expect(owner.locate(host, "first")?.item).toMatchObject(
+        change === "text" ? { text: "Changed input" } : { routingSessionKey: "agent:main:other" },
+      );
+    }
+  },
+);
 
 it("resumes the same ordered batch after a replacement client interrupts payload admission", async () => {
   const { host, owner, scope, resume } = fixture();

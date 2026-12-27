@@ -151,7 +151,11 @@ async function performCreatedComposerAdmission(
     try {
       const payload = await prepareOutboxPayload(host, item);
       const retained = current() ? owner.locate(host, item.id)?.item : undefined;
-      if (!current() || !retained || !sameQueuedDeliveryVersion(retained, item)) {
+      if (
+        !current() ||
+        !retained ||
+        !sameQueuedDeliveryVersion(retained, { ...item, sendPaused: retained.sendPaused })
+      ) {
         if (payload.status === "ready") {
           retireOutboxPayload(payload.update);
         }
@@ -165,7 +169,7 @@ async function performCreatedComposerAdmission(
         owner.change(host, item.id, (entry) => ({ ...entry, sendError: failure }), true);
         continue;
       }
-      const prepared = { ...item, ...payload.update };
+      const prepared = { ...retained, ...payload.update };
       const result = owner.admit(host, captured, prepared);
       if (result !== "admitted") {
         failure = formatChatQueueAdmissionError(result, false);

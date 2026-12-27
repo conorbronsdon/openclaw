@@ -160,6 +160,7 @@ it.each([400, 1280])(
     await page.viewport(width, 900);
     onTestFinished(() => page.viewport(previous.width, previous.height));
     const onQueueResume = vi.fn();
+    const onQueueClear = vi.fn();
     const queue = [
       {
         id: "first",
@@ -172,7 +173,8 @@ it.each([400, 1280])(
       queue,
       pausedQueueIds: new Set(["first"]),
       unsavedPausedQueueIds: new Set(["first"]),
-      onQueueClear: vi.fn(),
+      onQueueClear,
+      mobileComposer: width === 400,
       canAbort: true,
       onAbort: vi.fn(),
       submitDisabledReason: "session history read timed out",
@@ -194,6 +196,21 @@ it.each([400, 1280])(
       .element(page.getByRole("button", { name: "Clear paused messages", exact: true }))
       .toBeVisible();
     const resume = page.getByRole("button", { name: "Resume", exact: true });
+    const clear = page.getByRole("button", { name: "Clear paused messages", exact: true });
+    expect(
+      container.querySelector(".agent-chat__composer-shell")?.getAttribute("data-mobile-composer"),
+    ).toBe(width === 400 ? "true" : null);
+    for (const control of [clear.element(), resume.element()]) {
+      const bounds = control.getBoundingClientRect();
+      expect(
+        control.contains(
+          document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2),
+        ),
+      ).toBe(true);
+      expect(bounds.bottom).toBeLessThanOrEqual(reason.getBoundingClientRect().top);
+    }
+    await clear.click();
+    expect(onQueueClear).toHaveBeenCalledOnce();
     await resume.click();
     expect(onQueueResume).toHaveBeenCalledOnce();
     const steer = page.getByRole("button", { name: "Steer queued message", exact: true });
