@@ -288,13 +288,17 @@ class ChatOutboxGatewayOwner {
       state.durableSeen.add(item.id);
       this.observeDurable(item.id);
       const live = this.readLive(key, item.id, item)?.item;
-      return pending?.pendingRunId || pending?.sendState === "waiting-model"
-        ? pending
-        : live && live.sendRunId === item.sendRunId
-          ? live
-          : pending && pending.sendRunId === item.sendRunId
-            ? projectChatOutboxItem(item, pending)
-            : item;
+      if (pending?.pendingRunId || pending?.sendState === "waiting-model") {
+        if (pending.sendPaused !== item.sendPaused) {
+          pending.sendPaused = item.sendPaused;
+        }
+        return pending;
+      }
+      return live && live.sendRunId === item.sendRunId
+        ? live
+        : pending && pending.sendRunId === item.sendRunId
+          ? projectChatOutboxItem(item, pending)
+          : item;
     });
     const durableIds = new Set(durable.map((item) => item.id));
     visible.push(...local.filter((item) => !durableIds.has(item.id) && isActiveLocal(state, item)));

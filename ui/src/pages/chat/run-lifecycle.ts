@@ -172,6 +172,14 @@ function setChatError(state: ChatAbortRunState, error: string | null) {
   state.chatError = error;
 }
 
+function setChatAbortError(state: ChatAbortRunState, error: string | null) {
+  const pauseError = t("chat.queue.pauseStorageFailed");
+  setChatError(
+    state,
+    state.chatError === pauseError ? (error ? `${error}\n\n${pauseError}` : pauseError) : error,
+  );
+}
+
 export function isChatBusy(host: { chatSending?: boolean; chatRunId?: string | null }) {
   return Boolean(host.chatSending || host.chatRunId);
 }
@@ -316,10 +324,10 @@ async function settleChatAbortResponse(
     if (!result.ok) {
       const message = formatConnectError(result.error);
       if (result.errorKind === "state_contention") {
-        setChatError(state, null);
+        setChatAbortError(state, null);
         setChatRunError(state, message, intent.runId ?? undefined, result.errorKind);
       } else if (state.chatRunId) {
-        setChatError(state, message);
+        setChatAbortError(state, message);
       } else {
         setChatRunError(state, message, intent.runId ?? undefined, "stop");
       }
@@ -410,7 +418,7 @@ export async function replayPendingChatAbort(host: ChatAbortHost): Promise<boole
   host.pendingAbort = null;
   if (!access.allowed) {
     if (ownsChatAbortIntent(host, intent)) {
-      setChatError(host, access.reason);
+      setChatAbortError(host, access.reason);
     }
     return false;
   }

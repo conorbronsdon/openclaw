@@ -23,7 +23,7 @@ import { loadChatHistory } from "./chat-history.ts";
 import { expectRpc, makeChatHost, requestCalls } from "./chat-host.test-support.ts";
 import { chatOutboxOwner } from "./chat-outbox-owner.ts";
 import { idleChatHistory } from "./chat-outbox-recovery.test-support.ts";
-import { setChatQueuePaused } from "./chat-queue-pause.ts";
+import { parkedChatQueueRows, setChatQueuePaused } from "./chat-queue-pause.ts";
 import { removeQueuedMessage } from "./chat-queue.ts";
 import {
   clearChatQueue,
@@ -293,12 +293,15 @@ it("sends after the last of two model changes is confirmed while both roster ref
 });
 
 it.each([
-  ["before submit", "Resume"],
-  ["during history wait", "Resume"],
-  ["during history wait", "Steer"],
+  ["before submit", "Resume", "current"],
+  ["during history wait", "Resume", "current"],
+  ["during history wait", "Steer", "current"],
+  ["before submit", "Resume", "peer"],
+  ["before submit", "Steer", "peer"],
+  ["before submit", "Resume before settings settle", "peer"],
 ] as const)(
-  "keeps a follow-up paused after Stop when the model change starts %s, until %s",
-  async (timing, action) => {
+  "keeps a follow-up paused after Stop when the model change starts %s, until %s (%s pane)",
+  async (timing, action, pane) => {
     const patch = createDeferred<SessionsPatchResult>();
     const history = createDeferred<ChatHistoryResult>();
     const initial = createSessionsListResult({ model: "gpt-5", modelOverrideSource: "user" });
@@ -346,18 +349,46 @@ it.each([
       }
       await waitForFast(() => expect(host.chatQueue[0]?.sendState).toBe("waiting-model"));
       const row = host.chatQueue[0]!;
-      await handleAbortChat(host, { scope: "session", preserveDraft: true });
+      const stopper =
+        pane === "peer"
+          ? makeChatHost({
+              client: host.client,
+              hello: host.hello,
+              sessionKey: host.sessionKey,
+              currentSessionId: session.sessionId,
+              chatRunId: runId,
+            })
+          : host;
+      if (stopper !== host) {
+        onTestFinished(chatOutboxOwner(host).subscribe(host));
+        onTestFinished(chatOutboxOwner(stopper).subscribe(stopper));
+      }
+      await handleAbortChat(stopper, { scope: "session", preserveDraft: true });
+      expect(listStoredChatOutboxes(host)[0]?.queue[0]?.sendPaused).toBe(true);
+      if (stopper !== host) {
+        expect(host.chatQueue[0]).toBe(row);
+      }
+      if (action === "Resume before settings settle") {
+        resumeChatQueue(stopper);
+        expect(parkedChatQueueRows(host)).toBeUndefined();
+        expect(host.chatQueue[0]?.sendState).toBe("waiting-model");
+      }
       patch.resolve(createResolvedModelPatch(model, "openai"));
       await expect(selection).resolves.toBe(true);
       await send;
-      expect(requestCalls(host.request, "chat.send")).toHaveLength(0);
-      expect(host.chatQueue).toMatchObject([{ id: row.id, text: prompt }]);
-
-      if (action === "Steer") {
-        await steerQueuedChatMessage(host, row.id);
-      } else {
-        host.chatRunId = null;
-        resumeChatQueue(host);
+      if (action !== "Resume before settings settle") {
+        expect(requestCalls(host.request, "chat.send")).toHaveLength(0);
+        expect(host.chatQueue).toMatchObject([
+          { id: row.id, text: prompt, sendState: "waiting-idle", sendPaused: true },
+        ]);
+        expect(parkedChatQueueRows(host)?.has(row.id)).toBe(true);
+        if (action === "Steer") {
+          await steerQueuedChatMessage(host, row.id);
+        } else {
+          host.chatRunId = null;
+          stopper.chatRunId = null;
+          resumeChatQueue(stopper);
+        }
       }
       await waitForFast(() =>
         expectRpc(host.request, "chat.send", expect.objectContaining({ message: prompt })),

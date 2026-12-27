@@ -81,7 +81,7 @@ import {
   updateStoredChatComposerQueueItems,
 } from "./composer-queue-persistence.ts";
 import { useChatSendBrowserFixture } from "./outbox-browser.test-support.ts";
-import { handleAbortChat } from "./run-lifecycle.ts";
+import { handleAbortChat, replayPendingChatAbort } from "./run-lifecycle.ts";
 
 useChatSendBrowserFixture();
 
@@ -1808,16 +1808,27 @@ it.each(["idle", "active"] as const)(
   },
 );
 
-it.each(["connected", "offline", "pending abort"] as const)(
-  "reports an unsaved pause before Stop settles (%s)",
-  async (state) => {
+it.each([
+  { state: "connected", outcome: "navigated" },
+  { state: "offline", outcome: "navigated" },
+  { state: "pending abort", outcome: "navigated" },
+  { state: "connected", outcome: "rejected" },
+  { state: "connected", outcome: "contention" },
+  { state: "pending abort", outcome: "rejected" },
+  { state: "pending abort", outcome: "contention" },
+  { state: "pending abort", outcome: "denied" },
+  { state: "connected", outcome: "replaced run" },
+] as const)(
+  "reports an unsaved pause through Stop settlement ($state, $outcome)",
+  async ({ state, outcome }) => {
     const abort = createDeferred<{ status: string }>();
     const host = makeChatHost({
       connected: state === "connected",
-      chatRunId: state === "pending abort" ? "active-run" : null,
+      chatRunId: state === "pending abort" || outcome !== "navigated" ? "active-run" : null,
       chatQueue: [queued("unsaved-pause", "Keep this queued", 1, "waiting-idle")],
       requestHandlers: {
         "sessions.abort": abort.promise,
+        "chat.abort": abort.promise,
         "chat.history": idleChatHistory(),
         "chat.send": ack("ok"),
       },
@@ -1846,13 +1857,64 @@ it.each(["connected", "offline", "pending abort"] as const)(
     await flushChatQueueForEvent(host);
     expect(requestCalls(host.request, "chat.send")).toEqual([]);
     rejectedPause.mockRestore();
-    host.sessionKey = "agent:main:another";
-    host.chatError = null;
-    host.lastError = null;
-    abort.resolve({ status: "aborted" });
-    await stopping;
-    expect(host.chatError).toBeNull();
-    expect(host.lastError).toBeNull();
+    if (outcome === "navigated") {
+      host.sessionKey = "agent:main:another";
+      host.chatError = null;
+      host.lastError = null;
+      abort.resolve({ status: "aborted" });
+      await stopping;
+      expect(host.chatError).toBeNull();
+      expect(host.lastError).toBeNull();
+      return;
+    }
+    if (state === "pending abort") {
+      await stopping;
+      host.connected = true;
+    }
+    if (outcome === "denied") {
+      host.hello = { ...host.hello!, auth: { ...host.hello!.auth!, scopes: ["operator.read"] } };
+    }
+    const settlement = state === "pending abort" ? replayPendingChatAbort(host) : stopping;
+    if (outcome === "replaced run") {
+      host.chatRunId = "new-run";
+      host.chatError = "New run error";
+      host.lastError = "New run error";
+    }
+    if (outcome === "denied") {
+      abort.resolve({ status: "aborted" });
+    } else {
+      abort.reject(
+        outcome === "contention"
+          ? new GatewayRequestError({
+              code: "UNAVAILABLE",
+              message: "Check the turn's status. Stopping may already have taken effect.",
+              details: { errorKind: "state_contention" },
+            })
+          : new Error("Stop acknowledgement failed"),
+      );
+    }
+    await settlement;
+    if (outcome === "replaced run") {
+      expect(host.chatError).toBe("New run error");
+      expect(host.chatRunError).toBeFalsy();
+    } else {
+      expect(host.chatError).toContain("Queue paused for this page only");
+      expect(host.chatError).toContain("Keep this tab open; reloading may send these messages");
+      expect(listStoredChatOutboxes(host)[0]?.queue[0]?.sendPaused).toBeUndefined();
+      if (outcome === "contention") {
+        expect(host.chatRunError).toMatchObject({
+          kind: "state_contention",
+          runId: "active-run",
+          summary: "Check the turn's status. Stopping may already have taken effect.",
+        });
+      } else if (outcome === "denied") {
+        expect(host.chatError).toContain("You don’t have permission to do this");
+        expect(requestCalls(host.request, "chat.abort")).toEqual([]);
+      } else {
+        expect(host.chatError).toContain("Stop acknowledgement failed");
+      }
+    }
+    expect(host.lastError).toBe(host.chatError);
   },
 );
 
