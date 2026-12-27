@@ -153,62 +153,85 @@ it("distinguishes stopped messages from later follow-ups as the queue changes", 
   expect(state(second.id)).toBe("Paused");
 });
 
-it("keeps paused messages resumable until the session cannot accept them", async () => {
-  const onQueueResume = vi.fn();
-  const queue = [
-    {
-      id: "first",
-      text: "Add the open questions.",
-      createdAt: 1,
-      sendState: "waiting-idle" as const,
-    },
-  ];
-  const { container, props } = renderComposerFixture({
-    queue,
-    pausedQueueIds: new Set(["first"]),
-    canAbort: true,
-    onAbort: vi.fn(),
-    submitDisabledReason: "session history read timed out",
-    onQueueResume,
-    onQueueSteer: vi.fn(),
-  });
-  document.body.append(container);
-  onTestFinished(() => resetComposerFixture());
-  const resume = page.getByRole("button", { name: "Resume", exact: true });
-  await resume.click();
-  expect(onQueueResume).toHaveBeenCalledOnce();
-  const steer = page.getByRole("button", { name: "Steer queued message", exact: true });
-  await expect.element(steer).toBeDisabled();
-  steer.element().focus();
-  await expect
-    .element(page.getByRole("tooltip").getByText("session history read timed out"))
-    .toBeVisible();
+it.each([400, 1280])(
+  "keeps unsaved paused messages readable and actionable at %s pixels",
+  async (width) => {
+    const previous = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(width, 900);
+    onTestFinished(() => page.viewport(previous.width, previous.height));
+    const onQueueResume = vi.fn();
+    const queue = [
+      {
+        id: "first",
+        text: "Add the open questions.",
+        createdAt: 1,
+        sendState: "waiting-idle" as const,
+      },
+    ];
+    const { container, props } = renderComposerFixture({
+      queue,
+      pausedQueueIds: new Set(["first"]),
+      unsavedPausedQueueIds: new Set(["first"]),
+      onQueueClear: vi.fn(),
+      canAbort: true,
+      onAbort: vi.fn(),
+      submitDisabledReason: "session history read timed out",
+      onQueueResume,
+      onQueueSteer: vi.fn(),
+    });
+    document.body.append(container);
+    onTestFinished(() => resetComposerFixture());
+    const warning = page.getByText(
+      "Queue paused for this page only. Couldn’t save the pause in browser storage. Keep this tab open; reloading may send these messages.",
+      { exact: true },
+    );
+    await expect.element(warning).toBeVisible();
+    const reason = warning.element();
+    expect(getComputedStyle(reason).textOverflow).not.toBe("ellipsis");
+    expect(reason.scrollHeight).toBeLessThanOrEqual(reason.clientHeight + 1);
+    expect(reason.getBoundingClientRect().right).toBeLessThanOrEqual(width);
+    await expect
+      .element(page.getByRole("button", { name: "Clear paused messages", exact: true }))
+      .toBeVisible();
+    const resume = page.getByRole("button", { name: "Resume", exact: true });
+    await resume.click();
+    expect(onQueueResume).toHaveBeenCalledOnce();
+    const steer = page.getByRole("button", { name: "Steer queued message", exact: true });
+    await expect.element(steer).toBeDisabled();
+    steer.element().focus();
+    await expect
+      .element(page.getByRole("tooltip").getByText("session history read timed out"))
+      .toBeVisible();
 
-  renderComposerInto(container, { ...props, connected: false, offline: true });
-  await expect.element(page.getByText("Waiting for reconnect", { exact: true })).toBeVisible();
-  await resume.click();
-  expect(onQueueResume).toHaveBeenCalledTimes(2);
+    renderComposerInto(container, { ...props, connected: false, offline: true });
+    await expect.element(page.getByText("Waiting for reconnect", { exact: true })).toBeVisible();
+    await resume.click();
+    expect(onQueueResume).toHaveBeenCalledTimes(2);
 
-  renderComposerInto(container, {
-    ...props,
-    canSend: false,
-    disabledReason: "Sending is off for this session",
-  });
-  await expect.element(resume).toBeDisabled();
-  await expect
-    .poll(() => container.querySelector(".chat-queue__paused-reason")?.textContent)
-    .toBe("Sending is off for this session");
+    renderComposerInto(container, {
+      ...props,
+      canSend: false,
+      disabledReason: "Sending is off for this session",
+    });
+    await expect.element(resume).toBeDisabled();
+    await expect
+      .poll(() => container.querySelector(".chat-queue__paused-reason")?.textContent)
+      .toBe("Sending is off for this session");
 
-  renderComposerInto(container, {
-    ...props,
-    canSend: false,
-    providerPaused: true,
-  });
-  await expect.element(resume).toBeDisabled();
-  await expect
-    .element(page.getByText("Review the provider’s findings to resume", { exact: true }))
-    .toBeVisible();
-});
+    renderComposerInto(container, {
+      ...props,
+      canSend: false,
+      providerPaused: true,
+    });
+    await expect.element(resume).toBeDisabled();
+    await expect
+      .element(page.getByText("Review the provider’s findings to resume", { exact: true }))
+      .toBeVisible();
+    await expect.element(warning).toBeVisible();
+    renderComposerInto(container, { ...props, unsavedPausedQueueIds: undefined });
+    await expect.element(warning).not.toBeInTheDocument();
+  },
+);
 
 it("uses the current composer send shortcut when editing a paused queued message", async () => {
   const onEditSubmit = vi.fn();

@@ -96,6 +96,30 @@
   }
 }
 
+.chat-queue__paused--unsaved {
+  & .chat-queue__paused-copy {
+    flex-direction: column;
+    gap: 2px;
+    white-space: normal;
+  }
+
+  & .chat-queue__paused-reason {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+
+    &::before {
+      content: none;
+    }
+  }
+}
+
+.chat-queue__paused-warning {
+  grid-column: copy / -1;
+  color: var(--warn);
+  overflow-wrap: anywhere;
+}
+
 .chat-queue__scroll[data-scrollable="true"] {
   height: calc(3.55 * var(--chat-queue-row-height));
   overflow-y: auto;

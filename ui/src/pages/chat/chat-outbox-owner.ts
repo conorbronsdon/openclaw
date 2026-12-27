@@ -321,7 +321,12 @@ class ChatOutboxGatewayOwner {
     this.syncSending(host);
     const previousQueue = host.chatQueue;
     const scope = resolveStoredUiConversationIdentity(host, host.sessionKey);
-    const queue = this.snapshot(host, scope).filter((item) =>
+    const stored = readStoredChatOutboxResult(host, scope);
+    const durable =
+      stored.status === "ready"
+        ? (stored.outbox?.queue ?? [])
+        : previousQueue.filter((item) => this.state(host).durableSeen.has(item.id));
+    const queue = this.snapshot(host, scope, durable).filter((item) =>
       chatOutboxItemMatchesPane(host, scope, item),
     );
     if (queue.length || previousQueue.length) {

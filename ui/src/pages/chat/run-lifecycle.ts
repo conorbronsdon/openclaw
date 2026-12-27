@@ -172,18 +172,6 @@ function setChatError(state: ChatAbortRunState, error: string | null) {
   state.chatError = error;
 }
 
-function setChatAbortError(state: ChatAbortRunState, error: string | null) {
-  const pauseError = t("chat.queue.pauseStorageFailed");
-  setChatError(
-    state,
-    state.chatError?.endsWith(pauseError)
-      ? error
-        ? `${error}\n\n${pauseError}`
-        : pauseError
-      : error,
-  );
-}
-
 export function isChatBusy(host: { chatSending?: boolean; chatRunId?: string | null }) {
   return Boolean(host.chatSending || host.chatRunId);
 }
@@ -328,10 +316,10 @@ async function settleChatAbortResponse(
     if (!result.ok) {
       const message = formatConnectError(result.error);
       if (result.errorKind === "state_contention") {
-        setChatAbortError(state, null);
+        setChatError(state, null);
         setChatRunError(state, message, intent.runId ?? undefined, result.errorKind);
       } else if (state.chatRunId) {
-        setChatAbortError(state, message);
+        setChatError(state, message);
       } else {
         setChatRunError(state, message, intent.runId ?? undefined, "stop");
       }
@@ -422,7 +410,7 @@ export async function replayPendingChatAbort(host: ChatAbortHost): Promise<boole
   host.pendingAbort = null;
   if (!access.allowed) {
     if (ownsChatAbortIntent(host, intent)) {
-      setChatAbortError(host, access.reason);
+      setChatError(host, access.reason);
     }
     return false;
   }
@@ -434,24 +422,14 @@ export async function handleAbortChat(host: ChatAbortHost, opts?: ChatAbortOptio
   host.cancelScheduledRetry?.();
   const scope = resolveStoredUiConversationIdentity(host, host.sessionKey);
   chatOutboxOwner(host).admissions.cancelRequests(host, { sessionKey: host.sessionKey });
-  const queuePauseSaved = setChatQueuePaused(host, true, scope);
+  setChatQueuePaused(host, true, scope);
   const disconnectedIntent =
     !host.connected && host.client ? currentChatAbortIntent(host, host.client) : null;
   const pendingAbort =
     disconnectedIntent?.runId && disconnectedIntent.recoveryScope ? disconnectedIntent : null;
   if (!host.connected && !pendingAbort) {
-    setChatError(
-      host,
-      t(
-        queuePauseSaved
-          ? "chat.questions.disconnected"
-          : "chat.queue.disconnectedPauseStorageFailed",
-      ),
-    );
+    setChatError(host, t("chat.queue.stopDisconnected"));
     return;
-  }
-  if (!queuePauseSaved) {
-    setChatError(host, t("chat.queue.pauseStorageFailed"));
   }
   if (!opts?.preserveDraft) {
     if (!clearSubmittedChatInput(host)) {

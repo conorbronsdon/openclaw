@@ -198,10 +198,9 @@ const catalog = {
       storageFailed: "Couldn’t save this message. Free browser storage or reconnect to send it.",
       pauseStorageFailed:
         "Queue paused for this page only. Couldn’t save the pause in browser storage. Keep this tab open; reloading may send these messages.",
+      stopDisconnected: "Stop couldn’t reach your running work. Reconnect and try Stop again.",
       resumeStorageFailed:
         "Couldn’t confirm Resume. Your queued messages are still paused here. Try Resume again.",
-      disconnectedPauseStorageFailed:
-        "Stop couldn’t reach your running work because you’re disconnected. Reconnect and try Stop again. Queue paused for this page only because the pause couldn’t be saved. Keep this tab open; reloading may send these messages.",
       cleanupFailed:
         "The Gateway accepted this message, but browser cleanup could not be confirmed. Reload, then review your saved messages.",
       verificationFailed:

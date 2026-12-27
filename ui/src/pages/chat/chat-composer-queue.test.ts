@@ -150,6 +150,48 @@ describe("chat composer steering queue", () => {
     expect(onQueueRemove).toHaveBeenCalledWith("reset");
   });
 
+  it("keeps unsaved pause guidance alongside blocked queue actions", () => {
+    const resume = vi.fn();
+    const clear = vi.fn();
+    const props = {
+      queue: [waiting("held", 1, { sendState: "held", sendAttempts: 1 }), waiting("paused", 2)],
+      pausedQueueIds: new Set(["paused"]),
+      unsavedPausedQueueIds: new Set(["paused"]),
+      availability: { canSend: false, providerPaused: true, connected: true, disabledReason: null },
+      onQueueResume: resume,
+      onQueueClear: clear,
+      onQueueRemove: vi.fn(),
+    };
+    const view = renderQueue(props);
+    expect(text(view.container, "paused-warning")).toContain(
+      "Keep this tab open; reloading may send these messages",
+    );
+    expect(text(view.container, "paused-reason")).toContain(
+      "Review the provider’s findings to resume",
+    );
+    expect(text(view.container, "paused-reason")).toContain(
+      "Review or discard the earlier held message",
+    );
+    expect(find(view.container, "resume")).toHaveProperty("disabled", true);
+    find(view.container, "clear")!.click();
+    expect(clear).toHaveBeenCalledOnce();
+    view.update({
+      ...props,
+      queue: [waiting("paused", 2)],
+      availability: { canSend: true, providerPaused: false, connected: true, disabledReason: null },
+    });
+    expect(text(view.container, "paused-warning")).toContain("Keep this tab open");
+    find(view.container, "resume")!.click();
+    expect(resume).toHaveBeenCalledOnce();
+    view.update({
+      ...props,
+      queue: [waiting("other", 3, { sendPaused: true })],
+      pausedQueueIds: new Set(["other"]),
+    });
+    expect(find(view.container, "paused-warning")).toBeNull();
+    expect(find(view.container, "paused")).not.toBeNull();
+  });
+
   it("renders one actionable steer control without a duplicate state badge", () => {
     const onQueueSteer = vi.fn();
     const { container } = renderQueue({
