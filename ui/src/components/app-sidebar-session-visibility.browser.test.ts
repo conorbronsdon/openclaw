@@ -1,4 +1,4 @@
-import { beforeAll, expect, it, vi } from "vitest";
+import { beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import type { GatewayBrowserClient } from "../api/gateway.ts";
 import type { GatewaySessionRow } from "../api/types.ts";
 import { rosterActivityStore } from "../lib/agents/roster-activity-store.ts";
@@ -16,6 +16,7 @@ import {
 } from "../test-helpers/app-sidebar.ts";
 import "../test-helpers/load-styles.ts";
 import { createTestGatewayClient } from "../test-helpers/gateway-client.ts";
+import { nextFrame } from "../test-helpers/modal-dialog.ts";
 import { waitForSolid } from "../test-helpers/solid-settle.ts";
 import { getAppSidebarOwner } from "./app-sidebar.tsx";
 
@@ -573,20 +574,53 @@ it.each(["chip", "roster"] as const)(
     if (mode === "roster") {
       sidebar.sessionOrganizer.saveCollapsedSessionSections(new Set(["agent:main:recent"]));
       const frames: FrameRequestCallback[] = [];
-      const heldFrames = vi
-        .spyOn(globalThis, "requestAnimationFrame")
-        .mockImplementation((callback) => frames.push(callback));
+      const sessionData = getAppSidebarOwner(sidebar.hostElement)!.sessionData;
+      const requestUpdate = sessionData.requestSessionDataUpdate;
+      const heldUpdates = vi
+        .spyOn(sessionData, "requestSessionDataUpdate")
+        .mockImplementation(() => {
+          const heldFrame = vi
+            .spyOn(globalThis, "requestAnimationFrame")
+            .mockImplementation((callback) => frames.push(callback));
+          try {
+            requestUpdate();
+          } finally {
+            heldFrame.mockRestore();
+          }
+        });
+      let firstGroup: Element | null = null;
+      const observer = new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node instanceof Element) {
+              firstGroup ??= node.matches("[data-agent-group]")
+                ? node
+                : node.querySelector("[data-agent-group]");
+            }
+          }
+        }
+      });
+      observer.observe(sidebar.hostElement, { childList: true, subtree: true });
+      onTestFinished(() => {
+        observer.disconnect();
+        heldUpdates.mockRestore();
+      });
       sidebar.sidebarAgentsMode = mode;
       await waitForSolid(() =>
         expect(rosterActivityStore(context).snapshot.result?.sessions).toHaveLength(4),
       );
       rosterView.resolve();
+      await vi.dynamicImportSettled();
       await waitForSolid(() =>
         expect(sidebar.querySelector("openclaw-sidebar-agent-roster")).not.toBeNull(),
       );
-      earlyGroups = [...sidebar.querySelectorAll("[data-agent-group]")];
-      heldFrames.mockRestore();
+      expect(frames.length).toBeGreaterThan(0);
+      await nextFrame();
+      heldUpdates.mockRestore();
       frames.forEach((callback) => requestAnimationFrame(callback));
+      await waitForSolid(() => expect(firstGroup).not.toBeNull());
+      earlyGroups = [firstGroup!];
+      observer.disconnect();
     }
     sidebar.sidebarAgentsMode = mode;
     await settleRoster(sidebar);
