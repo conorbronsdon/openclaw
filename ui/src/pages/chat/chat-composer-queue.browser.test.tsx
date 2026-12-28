@@ -128,6 +128,7 @@ it("retains unchanged row presentation across durable pause refreshes", async ()
   const onQueueRetry = vi.fn();
   const onQueueRemove = vi.fn();
   const onQueueSteer = vi.fn();
+  const onQueueEdit = vi.fn();
   const { container, props } = renderComposerFixture({
     queue,
     onQueueResume,
@@ -136,7 +137,7 @@ it("retains unchanged row presentation across durable pause refreshes", async ()
     onQueueSteer,
     canAbort: true,
     onAbort: vi.fn(),
-    queuedEdit: { editingId: null, onEdit: vi.fn(), onCancel: vi.fn() },
+    queuedEdit: { editingId: null, onEdit: onQueueEdit, onCancel: vi.fn() },
   });
   document.body.append(container);
   onTestFinished(() => resetComposerFixture());
@@ -144,6 +145,10 @@ it("retains unchanged row presentation across durable pause refreshes", async ()
   await expect.poll(() => rows().length).toBe(50);
   expect(container.querySelectorAll(".chat-composer-skill")).toHaveLength(50);
   const originalRows = rows();
+  const menuItems = () =>
+    container.querySelectorAll('.chat-queue__overflow [role="menuitem"][data-value="edit"]');
+  const mountedMenuItems = menuItems().length;
+  expect.soft(mountedMenuItems, "unopened queue menus must not construct action items").toBe(0);
   const mountedCalls = parserCalls();
   expect(mountedCalls).toBeGreaterThan(0);
   const controls = () =>
@@ -184,6 +189,8 @@ it("retains unchanged row presentation across durable pause refreshes", async ()
   const pauseControlChanges = changedControls(beforePause);
   expect.soft(pauseControlChanges, "pause must retain still-offered queue controls").toBe(0);
   expect.soft(document.activeElement).toBe(focusedSteer);
+  const pausedMenuItems = menuItems().length;
+  expect.soft(pausedMenuItems, "pause must leave unopened queue menu bodies unconstructed").toBe(0);
 
   await page.getByRole("button", { name: "Resume", exact: true }).click();
   expect(onQueueResume).toHaveBeenCalledOnce();
@@ -203,6 +210,36 @@ it("retains unchanged row presentation across durable pause refreshes", async ()
   const resumeControlChanges = changedControls(beforeResume);
   expect.soft(resumeControlChanges, "Resume must retain still-offered queue controls").toBe(0);
   expect.soft(document.activeElement).toBe(focusedRetry);
+  const resumedMenuItems = menuItems().length;
+  expect
+    .soft(resumedMenuItems, "Resume must leave unopened queue menu bodies unconstructed")
+    .toBe(0);
+  console.info(
+    "QUEUE_MENU_WORK",
+    JSON.stringify({ mountedMenuItems, pausedMenuItems, resumedMenuItems }),
+  );
+
+  const menuRow = originalRows[1]!;
+  const menuTrigger = menuRow.querySelector<HTMLButtonElement>(".chat-queue__more")!;
+  const menuSurface = menuRow.querySelector<HTMLElement>('[role="menu"]')!;
+  await page.elementLocator(menuTrigger).click();
+  await expect.element(page.elementLocator(menuTrigger)).toHaveAttribute("aria-expanded", "true");
+  await expect
+    .poll(() => menuRow.querySelector('[role="menuitem"][data-value="edit"]'))
+    .not.toBeNull();
+  const retainedMenuItem = menuRow.querySelector<HTMLElement>(
+    '[role="menuitem"][data-value="edit"]',
+  )!;
+  await expect.element(page.elementLocator(retainedMenuItem)).toBeVisible();
+  expect(retainedMenuItem.textContent).toContain("Edit queued message");
+  const firstOpenedMenuItems = menuItems().length;
+  expect
+    .soft(firstOpenedMenuItems, "opening one menu constructs only that queue menu body")
+    .toBe(1);
+  await userEvent.keyboard("{Escape}");
+  await expect.poll(() => menuSurface.matches(":popover-open")).toBe(false);
+  expect(retainedMenuItem.isConnected).toBe(true);
+  expect(menuRow.querySelector('[role="menuitem"][data-value="edit"]')).toBe(retainedMenuItem);
 
   const changed = structuredClone(queue);
   changed[0] = {
@@ -242,6 +279,37 @@ it("retains unchanged row presentation across durable pause refreshes", async ()
   renderComposerInto(container, { ...props, queue: changed.toReversed() });
   expect(rows().at(-1)).toBe(originalRows[0]);
   expect(rows().at(-2)).toBe(originalRows[1]);
+  expect(menuRow.querySelector('[role="menuitem"][data-value="edit"]')).toBe(retainedMenuItem);
+  const nextEdit = vi.fn();
+  renderComposerInto(container, {
+    ...props,
+    queue: changed.toReversed(),
+    queuedEdit: {
+      editingId: "queued-0",
+      editingText: changed[0]!.text,
+      onEdit: nextEdit,
+      onCancel: vi.fn(),
+    },
+  });
+  await expect.element(page.elementLocator(menuTrigger)).toBeDisabled();
+  expect(retainedMenuItem.matches(":disabled")).toBe(true);
+  menuTrigger.click();
+  expect(menuTrigger.getAttribute("aria-expanded")).toBe("false");
+  expect(nextEdit).not.toHaveBeenCalled();
+  renderComposerInto(container, {
+    ...props,
+    queue: changed.toReversed(),
+    queuedEdit: { editingId: null, onEdit: nextEdit, onCancel: vi.fn() },
+  });
+  await expect.element(page.elementLocator(menuTrigger)).toBeEnabled();
+  expect(retainedMenuItem.matches(":disabled")).toBe(false);
+  await page.elementLocator(menuTrigger).click();
+  await expect.element(page.elementLocator(retainedMenuItem)).toBeVisible();
+  expect(menuRow.querySelector('[role="menuitem"][data-value="edit"]')).toBe(retainedMenuItem);
+  await page.elementLocator(retainedMenuItem).click();
+  expect(nextEdit).toHaveBeenCalledExactlyOnceWith("queued-1");
+  expect(onQueueEdit).not.toHaveBeenCalled();
+  await expect.poll(() => menuSurface.matches(":popover-open")).toBe(false);
   originalRows[0]!.querySelector<HTMLButtonElement>(".chat-queue__retry")!.click();
   originalRows[1]!.querySelector<HTMLButtonElement>(".chat-queue__remove")!.click();
   expect(onQueueRetry).toHaveBeenCalledExactlyOnceWith("queued-0");
@@ -285,7 +353,13 @@ it("retains unchanged row presentation across durable pause refreshes", async ()
     canAbort: false,
   });
   expect(originalRows[1]!.isConnected).toBe(false);
+  expect(retainedMenuItem.isConnected).toBe(false);
+  expect(menuSurface.isConnected).toBe(false);
   expect(rows()).toHaveLength(49);
+  console.info(
+    "QUEUE_MENU_LIFETIME",
+    JSON.stringify({ firstOpenedMenuItems, removedBodyConnected: retainedMenuItem.isConnected }),
+  );
   console.info(
     "QUEUE_CONTROL_LIFETIME",
     JSON.stringify({ pauseControlChanges, resumeControlChanges }),
@@ -522,6 +596,12 @@ describe("queued message action menu", () => {
     "starts editing with textarea focus through %s selection",
     async (input) => {
       const { row, trigger, onEdit } = drawQueue();
+      expect
+        .soft(
+          row.querySelector('[role="menuitem"][data-value="edit"]'),
+          "first open must begin with no constructed queue menu item",
+        )
+        .toBeNull();
       if (input === "pointer") {
         await page.elementLocator(trigger).click();
       } else {
@@ -529,7 +609,12 @@ describe("queued message action menu", () => {
         await userEvent.keyboard("{ArrowDown}");
       }
       await expect.element(page.elementLocator(trigger)).toHaveAttribute("aria-expanded", "true");
+      await expect
+        .poll(() => row.querySelector('[role="menuitem"][data-value="edit"]'))
+        .not.toBeNull();
       const edit = row.querySelector<HTMLElement>('[role="menuitem"][data-value="edit"]')!;
+      await expect.element(page.elementLocator(edit)).toBeVisible();
+      await expect.element(page.elementLocator(edit)).toHaveFocus();
       if (input === "pointer") {
         await page.elementLocator(edit).click();
       } else {

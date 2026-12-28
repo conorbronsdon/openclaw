@@ -792,6 +792,7 @@ function ChatQueueItem(rowProps: {
         )}
         {editing() || !editable() ? null : (
           <Menu
+            lazy
             id={`chat-queue-${menuId}`}
             class="chat-queue__overflow"
             placement="top-end"
