@@ -2,6 +2,9 @@ import { createSignal, type ComponentProps } from "solid-js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { subagentCompletionMessage } from "../../../../src/shared/subagent-completion.js";
+import type { ChatQueueItem } from "../../lib/chat/chat-types.ts";
+import { replaceSlashCommands, SLASH_COMMANDS } from "../../lib/chat/commands.ts";
+import { readComposerSkillReferences } from "../../lib/chat/skill-references.ts";
 import { mountSolid } from "../../test-helpers/mount-solid.ts";
 import { flush } from "../../test-helpers/solid-settle.ts";
 import {
@@ -12,6 +15,8 @@ import {
 import { buildPendingInputQueueItems } from "./chat-pending-inputs.ts";
 import { renderChatQueueSolid as ChatQueue } from "./components/chat-composer-queue.tsx";
 import "../../test-helpers/load-styles.ts";
+
+vi.mock("../../lib/chat/skill-references.ts", { spy: true });
 
 function drawQueue(
   editingId: string | null = null,
@@ -82,6 +87,129 @@ it("keeps a focused draft independent of queued prompts while still announcing n
   expect(announcement.textContent).toBe("Done");
   expect(document.activeElement).toBe(input);
   expect(input.selectionStart).toBe(2);
+});
+
+it("retains unchanged row presentation across durable pause refreshes", async () => {
+  const originalCommands = [...SLASH_COMMANDS];
+  onTestFinished(() => replaceSlashCommands(originalCommands));
+  replaceSlashCommands([
+    ...originalCommands,
+    {
+      key: "review-queue",
+      name: "review-queue",
+      description: "Review queued work",
+      source: "skill",
+      skillDisplayName: "Queue review",
+      skillReferenceable: true,
+    },
+  ]);
+  const preview = (color: string) =>
+    `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><path fill="${color}" d="M0 0h1v1H0z"/></svg>`)}`;
+  const queue: ChatQueueItem[] = Array.from({ length: 50 }, (_, index) => ({
+    id: `queued-${index}`,
+    text: `@Alex $review-queue ${index}`,
+    createdAt: index + 1,
+    sendState: "waiting-idle",
+    sender: { id: "alex", name: "Alex" },
+    mentions: [{ profileId: "alex", start: 0, end: 5 }],
+    attachments:
+      index === 0
+        ? [{ id: "preview", mimeType: "image/svg+xml", previewUrl: preview("red") }]
+        : undefined,
+  }));
+  const parsed = vi.mocked(readComposerSkillReferences);
+  const parserCalls = () =>
+    parsed.mock.calls.filter(([raw]) => raw.includes("$review-queue")).length;
+  parsed.mockClear();
+  const onQueueResume = vi.fn();
+  const onQueueRetry = vi.fn();
+  const onQueueRemove = vi.fn();
+  const { container, props } = renderComposerFixture({
+    queue,
+    onQueueResume,
+    onQueueRetry,
+    onQueueRemove,
+  });
+  document.body.append(container);
+  onTestFinished(() => resetComposerFixture());
+  const rows = () => Array.from(container.querySelectorAll<HTMLElement>("[data-chat-queue-item]"));
+  await expect.poll(() => rows().length).toBe(50);
+  expect(container.querySelectorAll(".chat-composer-skill")).toHaveLength(50);
+  const originalRows = rows();
+  const mountedCalls = parserCalls();
+  expect(mountedCalls).toBeGreaterThan(0);
+
+  const paused = queue.map((item) => ({ ...structuredClone(item), sendPaused: true as const }));
+  parsed.mockClear();
+  renderComposerInto(container, {
+    ...props,
+    queue: paused,
+    pausedQueueIds: new Set(paused.map((item) => item.id)),
+  });
+  await expect.element(page.getByRole("button", { name: "Resume", exact: true })).toBeVisible();
+  expect(container.querySelectorAll(".chat-queue__state")).toHaveLength(50);
+  rows().forEach((row, index) => expect(row).toBe(originalRows[index]));
+  const pauseCalls = parserCalls();
+  expect.soft(pauseCalls, "pause-only replacement must not reparse unchanged queue text").toBe(0);
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
+  expect(onQueueResume).toHaveBeenCalledOnce();
+
+  parsed.mockClear();
+  renderComposerInto(container, {
+    ...props,
+    queue: structuredClone(queue),
+    pausedQueueIds: new Set(),
+  });
+  expect(container.querySelector(".chat-queue__paused")).toBeNull();
+  const resumeCalls = parserCalls();
+  expect.soft(resumeCalls, "resume-only replacement must not reparse unchanged queue text").toBe(0);
+
+  const changed = structuredClone(queue);
+  changed[0] = {
+    ...changed[0]!,
+    text: "@Blair $review-queue revised",
+    sender: { id: "blair", name: "Blair" },
+    mentions: [{ profileId: "blair", start: 0, end: 6 }],
+    attachments: [{ id: "next-preview", mimeType: "image/svg+xml", previewUrl: preview("blue") }],
+    sendState: "failed",
+    sendError: "Try this input again",
+  };
+  changed[1] = { ...changed[1]!, text: "Peer revised $review-queue", mentions: [] };
+  parsed.mockClear();
+  renderComposerInto(container, { ...props, queue: changed });
+  await expect
+    .poll(() => originalRows[0]!.querySelector(".chat-queue__text")?.textContent)
+    .toBe("@Blair Queue review revised");
+  expect(originalRows[0]!.querySelector(".chat-queue__mention")?.textContent).toBe("@Blair");
+  expect(originalRows[0]!.querySelector(".chat-author-avatar")?.getAttribute("aria-label")).toBe(
+    "Blair",
+  );
+  expect(originalRows[0]!.querySelector(".chat-queue__images")?.getAttribute("src")).toBe(
+    preview("blue"),
+  );
+  expect(originalRows[0]!.querySelector(".chat-queue__error")?.textContent).toContain(
+    "Try this input again",
+  );
+  expect(originalRows[1]!.querySelector(".chat-queue__text")?.textContent).toBe(
+    "Peer revised Queue review",
+  );
+  expect(originalRows[1]!.querySelector(".chat-queue__mention")).toBeNull();
+  const changedCalls = parserCalls();
+  expect(changedCalls).toBeGreaterThan(0);
+  expect
+    .soft(changedCalls, "only the two changed queue texts need reparsing")
+    .toBeLessThanOrEqual(2);
+  renderComposerInto(container, { ...props, queue: changed.toReversed() });
+  expect(rows().at(-1)).toBe(originalRows[0]);
+  expect(rows().at(-2)).toBe(originalRows[1]);
+  originalRows[0]!.querySelector<HTMLButtonElement>(".chat-queue__retry")!.click();
+  originalRows[1]!.querySelector<HTMLButtonElement>(".chat-queue__remove")!.click();
+  expect(onQueueRetry).toHaveBeenCalledExactlyOnceWith("queued-0");
+  expect(onQueueRemove).toHaveBeenCalledExactlyOnceWith("queued-1");
+  console.info(
+    "QUEUE_ROW_WORK",
+    JSON.stringify({ rows: 50, mountedCalls, pauseCalls, resumeCalls, changedCalls }),
+  );
 });
 
 it("distinguishes stopped messages from later follow-ups as the queue changes", async () => {

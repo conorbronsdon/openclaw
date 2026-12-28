@@ -1,4 +1,4 @@
-import { For, createMemo, createUniqueId, onSettled } from "solid-js";
+import { For, createMemo, createProjection, createUniqueId, onSettled } from "solid-js";
 import "../../../styles/chat/composer-queue-content.css";
 import { IconButton } from "../../../components/solid/icon-button.tsx";
 import { Icon } from "../../../components/solid/icon.tsx";
@@ -332,7 +332,8 @@ function ChatQueueItem(rowProps: {
   let menu!: MenuHandle;
   const queueEditor = connectedElementRef<HTMLTextAreaElement>();
   let pointerSelection = false;
-  const item = () => rowProps.item;
+  const view = createProjection(() => rowProps.item);
+  const item = () => view;
   const reorder = () => rowProps.reorder;
   const edit = () => rowProps.controls.queuedEdit;
   const hasAuthorAvatar = () => Boolean(formatSenderLabel(item().sender));
@@ -447,9 +448,9 @@ function ChatQueueItem(rowProps: {
             return;
           }
           if (action === "retry") {
-            rowProps.controls.onQueueRetry?.(item().id);
+            rowProps.controls.onQueueRetry?.(rowProps.item.id);
           } else {
-            rowProps.controls.onQueueSteer?.(item().id);
+            rowProps.controls.onQueueSteer?.(rowProps.item.id);
           }
         }}
       >
@@ -492,7 +493,7 @@ function ChatQueueItem(rowProps: {
         queueDoubleClickEditRows.delete(row);
         event.stopPropagation();
         markQueueEditFocus(row, false);
-        edit()?.onEdit?.(item().id);
+        edit()?.onEdit?.(rowProps.item.id);
       }}
       onDragOver={(event: DragEvent) => {
         if (!canMove() || !event.dataTransfer?.types.includes(DRAG_MIME)) {
@@ -517,7 +518,7 @@ function ChatQueueItem(rowProps: {
           return;
         }
         event.preventDefault();
-        move()?.(draggedId, item().id);
+        move()?.(draggedId, rowProps.item.id);
       }}
     >
       {showsHandle() ? (
@@ -534,7 +535,7 @@ function ChatQueueItem(rowProps: {
             if (!canMove()) {
               return;
             }
-            event.dataTransfer?.setData(DRAG_MIME, item().id);
+            event.dataTransfer?.setData(DRAG_MIME, rowProps.item.id);
             if (event.dataTransfer) {
               event.dataTransfer.effectAllowed = "move";
             }
@@ -552,7 +553,7 @@ function ChatQueueItem(rowProps: {
             const targetId = segment()[moveIndex() + delta];
             if (targetId) {
               const handle = event.currentTarget;
-              move()?.(item().id, targetId);
+              move()?.(rowProps.item.id, targetId);
               onSettled(() => {
                 if (
                   handle.isConnected &&
@@ -666,7 +667,7 @@ function ChatQueueItem(rowProps: {
       )}
       <span class="chat-queue__actions">
         {item().cancelled ? (
-          <ChatQueueCopyAction onCopy={() => rowProps.controls.onQueueCopy?.(item().id)} />
+          <ChatQueueCopyAction onCopy={() => rowProps.controls.onQueueCopy?.(rowProps.item.id)} />
         ) : null}
         {failed() && !editing() && rowProps.controls.onQueueRetry
           ? renderDeliveryAction("retry")
@@ -721,7 +722,7 @@ function ChatQueueItem(rowProps: {
             aria-label={t("chat.queue.removeQueuedMessage")}
             onClick={(event: MouseEvent) => {
               if (event.detail <= 1) {
-                rowProps.controls.onQueueRemove(item().id);
+                rowProps.controls.onQueueRemove(rowProps.item.id);
               }
             }}
             onDblClick={(event: MouseEvent) => event.stopPropagation()}
@@ -763,7 +764,7 @@ function ChatQueueItem(rowProps: {
               pointerSelection = false;
               if (selected.id === "edit" && canEdit()) {
                 markQueueEditFocus(menu.overlay.surface.closest(".chat-queue__item"), keyboard);
-                edit()?.onEdit?.(item().id);
+                edit()?.onEdit?.(rowProps.item.id);
               }
             }}
           />
