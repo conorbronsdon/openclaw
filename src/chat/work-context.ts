@@ -29,9 +29,6 @@ export function captureChatWorkContext(context: ChatWorkContext): ChatWorkContex
       snapshot[key] = value;
     }
   }
-  if (snapshot.page.startsWith("plugin:") && snapshot.page !== context.page.trim()) {
-    snapshot.page = "plugin";
-  }
   const detail = context.detail;
   if (detail) {
     snapshot.detail = Object.fromEntries(
@@ -45,7 +42,25 @@ export function captureChatWorkContext(context: ChatWorkContext): ChatWorkContex
         .map((key) => [key, captureText(detail[key] ?? "", CHAT_WORK_CONTEXT_DETAIL_LIMITS.value)]),
     );
   }
+  if (
+    snapshot.page.startsWith("plugin:") &&
+    (snapshot.page !== context.page ||
+      (detail && Object.entries(detail).some(([key, value]) => snapshot.detail?.[key] !== value)))
+  ) {
+    snapshot.page = "plugin";
+  }
   return snapshot;
+}
+
+export function isPanelReference({ page, detail }: ChatWorkContext) {
+  return (
+    page.startsWith("plugin:") &&
+    JSON.stringify(page).length < CHAT_WORK_CONTEXT_LIMITS.page &&
+    detail &&
+    Object.values(detail).every(
+      (value) => JSON.stringify(value).length < CHAT_WORK_CONTEXT_DETAIL_LIMITS.value,
+    )
+  );
 }
 
 export function readChatWorkContext(value: unknown): ChatWorkContext | undefined {

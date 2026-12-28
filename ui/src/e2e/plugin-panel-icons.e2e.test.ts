@@ -239,6 +239,11 @@ suite.define(() => {
     await suite.withPage({ viewport: { width: 1280, height: 850 } }, async ({ page }) => {
       const longKey = "plugin:panel-fixture/".padEnd(61, "a") + "/";
       expect(captureChatWorkContext({ page: longKey + "a" }).page).not.toBe(longKey);
+      const pageKey = "plugin:panel-fixture/activity/";
+      const prefix = "a".repeat(126);
+      const clipped = captureChatWorkContext({ page: pageKey, detail: { cardId: prefix + "b" } });
+      expect(clipped.detail?.cardId).toBe(prefix);
+      expect(clipped.page).not.toBe(pageKey);
       const gateway = await installMockGateway(page, {
         sessionKey,
         featureMethods: [
@@ -253,7 +258,8 @@ suite.define(() => {
         historyMessages: [
           "plugin:other/activity/",
           "plugin:panel-fixture/activity",
-          "plugin:panel-fixture/activity/",
+          longKey,
+          pageKey,
         ].map((owner, index) => ({
           role: "user",
           id: `answer-${index}`,
@@ -275,6 +281,7 @@ suite.define(() => {
         route.fulfill({
           contentType: "text/javascript",
           body: `export default {id:"panel-fixture",activate(host) {
+          host.ui.registerPanel({id:"${longKey.split("/")[1]}", label:"Long", mount(){}, openReference(){return true}});
           host.ui.registerPanel({id:"activity",label:"Activity",mount(){},openReference({detail,sessionKey,agentId}) {
             document.title = agentId + ":" + sessionKey + ":" + detail.cardId;
             return true;
@@ -289,9 +296,10 @@ suite.define(() => {
       expect(await page.title()).toBe(`main:${sessionKey}:saved`);
       await labels.first().click();
       await labels.nth(1).click();
+      await labels.nth(2).click();
       expect(
         await page.locator(".chat-context-attachment[open] > summary").allTextContents(),
-      ).toEqual(["plugin:other/activity/", "plugin:panel-fixture/activity"]);
+      ).toEqual(["plugin:other/activity/", "plugin:panel-fixture/activity", longKey]);
     });
   });
   it("uses registered icon names for example plugins in the picker and tabs", async () => {

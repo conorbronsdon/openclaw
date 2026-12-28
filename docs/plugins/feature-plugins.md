@@ -197,13 +197,12 @@ A [manifest SVG](/plugins/manifest/surfaces#controlui-reference) takes precedenc
 host.ui.registerPanel({ id: "activity", label: "Activity", icon: "activity", mount });
 ```
 
-`host.ui.openPanel("activity", { sessionKey, agentId })` opens your panel beside
-the specified or selected session. Link documents with `host.navigation.pageHref(...)`
-to a registered page that calls `openPanel`.
+`host.ui.openPanel("activity", { sessionKey, agentId })` defaults to the selected session.
+Link documents via `host.navigation.pageHref(...)` and a page calling `openPanel`.
 
-For context with `detail` and `page` set to `plugin:<pluginId>/<panelId>/` (including the final slash),
-only that panel's optional `openReference({ sessionKey, detail })` receives taps.
-Check permissions, open the item and return `true`; otherwise return `false` to expand.
+With `detail` and `page: "plugin:<pluginId>/<panelId>/"` (61 ASCII characters maximum),
+only that panel receives `openReference({sessionKey, detail})`. Check access and return
+`true` after opening. Otherwise, clipped or unhandled references expand.
 
 **Navigation.**
 
