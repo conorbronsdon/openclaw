@@ -200,9 +200,10 @@ host.ui.registerPanel({ id: "activity", label: "Activity", icon: "activity", mou
 `host.ui.openPanel("activity", { sessionKey, agentId })` defaults to the selected session.
 Link documents via `host.navigation.pageHref(...)` and a page calling `openPanel`.
 
-With `detail` and `page: "plugin:<pluginId>/<panelId>/"` (61 ASCII characters maximum),
-only that panel receives `openReference({sessionKey, detail})`. Check access and return
-`true` after opening. Otherwise, clipped or unhandled references expand.
+For `key = "pluginId/panelId"`, set `page` to
+`"panel:" + JSON.stringify([key, detail]).length + ":" + key` (62 ASCII characters maximum).
+Only that panel receives `openReference({sessionKey, detail})`. Check access and return
+`true` after opening. Incomplete or unhandled references expand.
 
 **Navigation.**
 

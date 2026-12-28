@@ -237,13 +237,21 @@ suite.define(() => {
   );
   it("offers a saved reference only to its own panel and otherwise expands it", async () => {
     await suite.withPage({ viewport: { width: 1280, height: 850 } }, async ({ page }) => {
-      const longKey = "plugin:panel-fixture/".padEnd(61, "a") + "/";
-      expect(captureChatWorkContext({ page: longKey + "a" }).page).not.toBe(longKey);
-      const pageKey = "plugin:panel-fixture/activity/";
-      const prefix = "a".repeat(126);
-      const clipped = captureChatWorkContext({ page: pageKey, detail: { cardId: prefix + "b" } });
+      const key = "panel-fixture/activity";
+      const saved = { cardId: "saved" };
+      const reference = (owner: string, cardId: string) => ({
+        page: `panel:${JSON.stringify([owner, { cardId }]).length}:${owner}`,
+        detail: { cardId },
+      });
+      const prefix = "a".repeat(125);
+      const clipped = captureChatWorkContext(reference(key, prefix + '"b'));
       expect(clipped.detail?.cardId).toBe(prefix);
-      expect(clipped.page).not.toBe(pageKey);
+      const snapshots = [
+        { page: "plugin:panel-fixture/activity/", detail: { cardId: prefix } },
+        reference("other/activity", "saved"),
+        clipped,
+        reference(key, saved.cardId),
+      ];
       const gateway = await installMockGateway(page, {
         sessionKey,
         featureMethods: [
@@ -255,12 +263,7 @@ suite.define(() => {
           "plugins.controlUi.list": catalog("references"),
           "plugins.controlUi.report": { ok: true },
         },
-        historyMessages: [
-          "plugin:other/activity/",
-          "plugin:panel-fixture/activity",
-          longKey,
-          pageKey,
-        ].map((owner, index) => ({
+        historyMessages: snapshots.map((snapshot, index) => ({
           role: "user",
           id: `answer-${index}`,
           timestamp: 1_700_000_000_000 + index,
@@ -268,11 +271,7 @@ suite.define(() => {
           __openclaw: {
             workContext: {
               text: "Yes",
-              snapshot: {
-                page: owner,
-                title: owner,
-                detail: { cardId: "saved" },
-              },
+              snapshot: { ...snapshot, title: `Reference ${index}` },
             },
           },
         })),
@@ -281,7 +280,6 @@ suite.define(() => {
         route.fulfill({
           contentType: "text/javascript",
           body: `export default {id:"panel-fixture",activate(host) {
-          host.ui.registerPanel({id:"${longKey.split("/")[1]}", label:"Long", mount(){}, openReference(){return true}});
           host.ui.registerPanel({id:"activity",label:"Activity",mount(){},openReference({detail,sessionKey,agentId}) {
             document.title = agentId + ":" + sessionKey + ":" + detail.cardId;
             return true;
@@ -299,7 +297,7 @@ suite.define(() => {
       await labels.nth(2).click();
       expect(
         await page.locator(".chat-context-attachment[open] > summary").allTextContents(),
-      ).toEqual(["plugin:other/activity/", "plugin:panel-fixture/activity", longKey]);
+      ).toEqual(["Reference 0", "Reference 1", "Reference 2"]);
     });
   });
   it("uses registered icon names for example plugins in the picker and tabs", async () => {

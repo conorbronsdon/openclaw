@@ -1,5 +1,5 @@
 import { createMemo, For, Show } from "solid-js";
-import { isPanelReference, readMessageWorkContext } from "../../../../../src/chat/work-context.js";
+import { readMessageWorkContext } from "../../../../../src/chat/work-context.js";
 import { Icon } from "../../../components/solid/icon.tsx";
 import { registerChatMessageMetadataEnglish } from "../../../i18n/locales/en-chat-message-metadata.ts";
 import { useOptionalApplication } from "../../../lib/reactive/context.ts";
@@ -45,12 +45,12 @@ export function MessageWorkContext(props: {
     }
     const { page, detail } = snapshot();
     const sessionKey = props.sessionKey;
-    if (!app || !sessionKey || !detail || !isPanelReference(snapshot())) {
+    if (!app || !sessionKey || !detail || !page.startsWith("panel:")) {
       return;
     }
     const panel = app.plugins
       .registrations("panels")
-      .find((entry) => `plugin:${entry.key}/` === page);
+      .find((entry) => `panel:${JSON.stringify([entry.key, detail]).length}:${entry.key}` === page);
     if (!panel || panel.signal.aborted) {
       return;
     }
