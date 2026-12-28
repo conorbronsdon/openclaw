@@ -36,6 +36,9 @@ export const cronRunHandler = scopedCronJobHandler(
     const cfg = context.getRuntimeConfig();
     try {
       assertHumanCronExecutionAccess(human, job);
+      const requester = client?.internal?.agentRuntimeIdentity
+        ? client.internal.operatorRunAuthority
+        : undefined;
       assertCronModelJobAllowed(client, cfg, job);
       const commitGuard = resolveCronMutationCommitGuard(
         options,
@@ -44,7 +47,18 @@ export const cronRunHandler = scopedCronJobHandler(
           modelJobPolicy: { config: cfg, jobId },
         },
       );
-      result = await context.cron.enqueueRun(jobId, p.mode ?? "force", { commitGuard });
+      result = await context.cron.enqueueRun(jobId, p.mode ?? "force", {
+        commitGuard,
+        requester: requester
+          ? {
+              admin: requester.scopes.includes("operator.admin"),
+              profileId: requester.canonicalIdentity?.profileId,
+            }
+          : {
+              admin: human.admin,
+              profileId: human.owns(job) ? job.ownerProfileId : human.profileId,
+            },
+      });
     } catch (error) {
       if (error instanceof CronPermissionRefusal) {
         respond(false, undefined, errorShape(ErrorCodes.FORBIDDEN, error.message));

@@ -22,7 +22,12 @@ import type { CronCompletionDeliveryFence } from "../delivery-attempt-fence.js";
 import { resolveCronDeliveryPlan } from "../delivery-plan.js";
 import { createCronRunDiagnosticsFromError } from "../run-diagnostics.js";
 import type { CronRunReceiptHandle } from "../store/run-receipt.types.js";
-import type { CronAgentExecutionStarted, CronJob, CronRunErrorClassification } from "../types.js";
+import type {
+  CronAgentExecutionStarted,
+  CronJob,
+  CronRunErrorClassification,
+  CronManualRunRequester,
+} from "../types.js";
 import {
   registerActiveCronTaskRun,
   trackActiveCronTaskRunSettlement,
@@ -55,6 +60,7 @@ import { resolveDeliveryState } from "./timer-trigger.js";
 type CronRunTimeout = { timeoutMs: number; reason: string };
 type CronCoreRunOptions = {
   manualRun?: boolean;
+  manualRequester?: CronManualRunRequester;
   migrationPending?: boolean;
   idleAdmission?: CronIdleAdmissionSource;
   runId?: string;
@@ -432,6 +438,7 @@ async function executeJobCoreWithTimeoutUnfinalized(
     const providerRunSlot = opts?.providerRunSlot;
     const coreOptions: ExecuteJobCoreOptions = {
       manualRun: opts?.manualRun,
+      manualRequester: opts?.manualRequester,
       migrationPending: opts?.migrationPending,
       idleAdmission: opts?.idleAdmission,
       deliveryAttemptFence,

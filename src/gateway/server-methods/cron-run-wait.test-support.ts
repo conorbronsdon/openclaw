@@ -41,6 +41,7 @@ export function registerCronRunWaitTests({
     expect(context.cron.readJob).toHaveBeenCalledWith("cron-1");
     expect(context.cron.enqueueRun).toHaveBeenCalledWith("cron-1", "force", {
       commitGuard: expect.any(Function),
+      requester: expect.objectContaining({ admin: expect.any(Boolean) }),
     });
     expectCronReply(respond, {
       ok: true,

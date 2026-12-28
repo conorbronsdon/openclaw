@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { createTestOperatorAuthority } from "../../agents/admitted-run-context.test-support.js";
 import {
   bindCronManagementGrant,
   runWithCronCreatorAuthorityCapability,
@@ -471,6 +472,53 @@ describe("cron ownership access matrix", () => {
       expect(stored.createdActor).toEqual(seeded.createdActor);
       expect(stored.sessionTarget).toBe(seeded.sessionTarget);
       expect(stored.scheduledToolPolicy).toEqual(seeded.scheduledToolPolicy);
+    });
+  });
+
+  it("hands the cron service the person who started a run", async () => {
+    await withOpenClawTestState({ scenario: "minimal", prepareProfileCatalog: true }, async () => {
+      const owner = ensureProfileForEmail("owner@example.test").id;
+      const chat = "agent:main:dashboard:owner-chat";
+      const job: CronStoredJob = {
+        ...createCronJob({ ownerProfileId: owner, scheduledToolPolicy: policy(chat) }),
+        owner: { agentId: "main", sessionKey: chat, accountId: "default" },
+      };
+      const context = createCronTestContext(job, getRuntimeConfig);
+      const agentFor = (profileId: string, scopes: string[]) => {
+        const client = createCronCallerClient("main", "default", chat);
+        return {
+          ...client,
+          internal: {
+            ...client.internal,
+            operatorRunAuthority: createTestOperatorAuthority({
+              profileId,
+              canonicalIdentity: { profileId },
+              scopes,
+            }),
+          },
+        };
+      };
+      for (const [client, requester] of [
+        [agentFor("teammate", ["operator.write"]), { admin: false, profileId: "teammate" }],
+        [agentFor(owner, ["operator.write"]), { admin: false, profileId: owner }],
+        [agentFor("administrator", ["operator.admin"]), { admin: true }],
+        [
+          createOperatorClient({ profileId: owner, scopes: ["operator.write"] }),
+          { admin: false, profileId: owner },
+        ],
+        [
+          createOperatorClient({ profileId: "administrator", scopes: ["operator.admin"] }),
+          { admin: true },
+        ],
+      ] as const) {
+        const { respond } = await invokeCron("cron.run", { id: job.id }, { context, client });
+        expect(respond.mock.calls[0]?.[0]).toBe(true);
+        expect(context.cron.enqueueRun).toHaveBeenLastCalledWith(
+          job.id,
+          "force",
+          expect.objectContaining({ requester: expect.objectContaining(requester) }),
+        );
+      }
     });
   });
 

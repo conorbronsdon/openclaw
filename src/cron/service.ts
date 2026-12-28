@@ -36,7 +36,13 @@ import {
 } from "./service/store.js";
 import type { CronReauthorization } from "./store/job-mutations.types.js";
 import type { CronCreatorChannelCheck } from "./tools-allow.js";
-import type { CronJob, CronJobCreate, CronJobPatch, CronStoredJob } from "./types.js";
+import type {
+  CronJob,
+  CronJobCreate,
+  CronJobPatch,
+  CronManualRunRequester,
+  CronStoredJob,
+} from "./types.js";
 import type { DeferredHookWake } from "./wake-contract.js";
 
 export type { CronEvent } from "./types.js";
@@ -201,7 +207,7 @@ export class CronService implements CronServiceContract {
   async enqueueRun(
     id: string,
     mode?: CronRunMode,
-    opts?: { commitGuard?: () => void },
+    opts?: { commitGuard?: () => void; requester?: CronManualRunRequester },
   ): Promise<CronServiceRunResult> {
     const result = await runOps.enqueueRun(this.state, id, mode, opts);
     if (result.ok && "runnable" in result) {

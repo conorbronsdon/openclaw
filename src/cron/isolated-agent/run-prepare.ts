@@ -12,7 +12,10 @@ import { resolveSessionStableReplyMode } from "../../auto-reply/reply/session-st
 import { selectLiveRuntimeConfig } from "../../config/runtime-snapshot.js";
 import { resolveSessionModelOverrideSource } from "../../config/sessions/model-override-provenance.js";
 import { resolveSessionStorePathCore } from "../../config/sessions/paths.js";
-import { refuseMissingCronPinnedAccount } from "../../gateway/operator-refusal.js";
+import {
+  refuseCronOwnerAccountRun,
+  refuseMissingCronPinnedAccount,
+} from "../../gateway/operator-refusal.js";
 import { resolveCreatorSandbox } from "../../gateway/operator-role-policy.js";
 import { parseAgentSessionKey } from "../../routing/session-key.js";
 import {
@@ -34,7 +37,10 @@ import {
   isMissingCronPinnedProfile,
   resolveCronLegacyPinnedProfileId,
 } from "../inference-binding.js";
-import { transferredCronAuthContext } from "../owner-transfer-account.js";
+import {
+  readCronOwnerPersonalAccount,
+  transferredCronAuthContext,
+} from "../owner-transfer-account.js";
 import { CronSessionLifecycleClaimError } from "../run-authority.js";
 import { createCronRunDiagnosticsFromError } from "../run-diagnostics.js";
 import type { CronWorkspaceLease } from "../run-workspace.js";
@@ -621,8 +627,24 @@ export async function resolveCronRunPreparation(params: CronRunPreparationParams
               configuredProfileId,
             ),
           });
+        const ownerAccount =
+          input.job.runtimeAuthority &&
+          operatorAuthority?.canonicalIdentity?.profileId === input.job.ownerProfileId
+            ? await readCronOwnerPersonalAccount(input.job, admittedConfig, provider)
+            : undefined;
+        const requester = input.manualRequester;
+        if (
+          ownerAccount &&
+          input.manualRun &&
+          !requester?.admin &&
+          requester?.profileId !== input.job.ownerProfileId
+        ) {
+          throw refuseCronOwnerAccountRun();
+        }
         const authSelection = input.job.runtimeAuthority
-          ? undefined
+          ? ownerAccount
+            ? await selectAuth(ownerAccount)
+            : undefined
           : await selectAuth(jobProfileId ?? legacyProfileId ?? selectedProfileId).catch(
               (error: unknown) => {
                 if (isMissingCronPinnedProfile(error, legacyProfileId)) {

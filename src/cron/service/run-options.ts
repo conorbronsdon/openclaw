@@ -1,7 +1,7 @@
 import type { CronEventAdmission } from "../event-source.js";
 import type { CronServiceRunOptions } from "../service-contract.js";
 import type { CronRunReceiptHandle } from "../store/run-receipt.types.js";
-import type { CronJob, CronPayload } from "../types.js";
+import type { CronJob, CronPayload, CronManualRunRequester } from "../types.js";
 
 export type OnExitRunOptions = {
   schedule: Extract<CronJob["schedule"], { kind: "on-exit" }>;
@@ -13,6 +13,7 @@ export type OnExitRunOptions = {
 
 export type ManualRunOptions = {
   manualRun?: boolean;
+  requester?: CronManualRunRequester;
   event?: CronEventAdmission;
   onEventTransferred?: (receipt: CronRunReceiptHandle) => void;
   onExit?: OnExitRunOptions;

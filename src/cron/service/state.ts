@@ -45,6 +45,7 @@ import type {
   CronRunTelemetry,
   CronStoredJob,
   CronStoreFile,
+  CronManualRunRequester,
 } from "../types.js";
 import type { CronAddOptions } from "./job-options.types.js";
 import type { CronJobsSortBy, CronSortDir } from "./list-page-types.js";
@@ -229,6 +230,7 @@ export type CronServiceDeps = {
   };
   runIsolatedAgentJob: (params: {
     manualRun?: boolean;
+    manualRequester?: CronManualRunRequester;
     occurrence: ScheduledOccurrence;
     waitForIdle?: CronIdleAdmissionWait;
     deliveryAttemptFence: CronCompletionDeliveryFence | null;

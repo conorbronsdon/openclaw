@@ -284,6 +284,7 @@ export async function launchCronRun(
     result = await executeJobCoreWithTimeout(state, executionJob, {
       runId: taskRunId,
       manualRun: options.manualRun,
+      manualRequester: options.requester,
       migrationPending: entry.migrationPending,
       activeJobMarker,
       streamBatch: options.streamBatch,

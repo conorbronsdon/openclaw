@@ -17,6 +17,7 @@ import type {
   CronRunOutcome,
   CronRunDeliveryResult,
   CronRunTelemetry,
+  CronManualRunRequester,
 } from "../types.js";
 import type { CronIdleAdmissionSource, CronIdleAdmissionWait, CronServiceState } from "./state.js";
 
@@ -87,6 +88,7 @@ export type ConditionFiredRunSlot = "taken" | "stopped";
 
 export type ExecuteJobCoreOptions = {
   manualRun?: boolean;
+  manualRequester?: CronManualRunRequester;
   migrationPending?: boolean;
   idleAdmission?: CronIdleAdmissionSource;
   waitForIdle?: CronIdleAdmissionWait;

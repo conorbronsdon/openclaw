@@ -243,6 +243,8 @@ export type CronTriggerEvalOutcome = {
   state?: unknown;
 };
 
+export type CronManualRunRequester = { profileId?: string; admin: boolean };
+
 export type CronJobExecutionResult = CronRunOutcome &
   CronRunTelemetry &
   CronRunDeliveryResult & {

@@ -13,6 +13,7 @@ import type {
   CronAgentExecutionStarted,
   CronJob,
   CronStoredJob,
+  CronManualRunRequester,
 } from "../types.js";
 import type { CronSessionRowWriter, MutableCronSession } from "./run-session-state.js";
 import { logWarn } from "./run.runtime.js";
@@ -20,6 +21,7 @@ import type { CronLaneWaitCallback, RunCronAgentTurnResult } from "./run.types.j
 
 export type RunCronAgentTurnParams = {
   manualRun?: boolean;
+  manualRequester?: CronManualRunRequester;
   occurrence: import("../scheduled-occurrence.js").ScheduledOccurrence;
   waitForIdle?: CronIdleAdmissionWait;
   assertCurrent?: () => void;

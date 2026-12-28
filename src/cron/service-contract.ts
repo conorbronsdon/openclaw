@@ -22,7 +22,13 @@ import type {
   CronUpdateResult,
   CronWakeMode,
 } from "./service/state.js";
-import type { CronDelivery, CronJob, CronPayload, CronStoredJob } from "./types.js";
+import type {
+  CronDelivery,
+  CronJob,
+  CronManualRunRequester,
+  CronPayload,
+  CronStoredJob,
+} from "./types.js";
 
 type CronWakeResult = { ok: true } | { ok: false; reason?: string };
 
@@ -63,7 +69,7 @@ export interface CronServiceContract {
   enqueueRun(
     id: string,
     mode?: CronRunMode,
-    opts?: CronCommitGuardOptions,
+    opts?: CronCommitGuardOptions & { requester?: CronManualRunRequester },
   ): Promise<CronServiceRunResult>;
   getJob(id: string): CronStoredJob | undefined;
   readJob(id: string): Promise<CronStoredJob | undefined>;
