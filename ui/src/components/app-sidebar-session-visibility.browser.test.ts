@@ -28,7 +28,7 @@ vi.mock("./sidebar-agent-roster.tsx", async (importOriginal) => {
 
 setupSidebarTest();
 beforeAll(installRunAnimationSync);
-beforeAll(() => vi.importActual("./sidebar-agent-roster.tsx"));
+beforeAll(() => vi.importActual(new URL("./sidebar-agent-roster.tsx", import.meta.url).pathname));
 
 it.each(["pointermove", "pointerdown"])(
   "keeps the hit target through live activity after %s without retaining removed sessions",

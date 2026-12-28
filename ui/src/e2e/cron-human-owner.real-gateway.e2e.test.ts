@@ -622,6 +622,7 @@ suite.define(() => {
     const ownerPicker = alice.locator("openclaw-select-picker:has(#cron-owner-profile-id)");
     expect(await ownerPicker.textContent()).toContain("Alice Owner");
     if (process.env.OPENCLAW_CAPTURE_UI_PROOF === "1") {
+      await alice.locator('[data-test-id="cron-advanced"]').click();
       const artifacts = createControlUiE2eArtifactDir("automation-owner-after");
       const surface = alice.locator(".cron-page");
       const frame = await takeControlUiScreenshotFrame(

@@ -477,35 +477,35 @@ function ChatQueueItem(rowProps: {
       ) ?? [],
       images()?.length,
     );
-  const renderDeliveryAction = (
-    action: "retry" | "steer",
-    disabled = false,
-    blockedReason?: string | null,
-  ) => (
+  const DeliveryAction = (props: {
+    action: "retry" | "steer";
+    disabled?: boolean;
+    blockedReason?: string | null;
+  }) => (
     <openclaw-tooltip
       open-on-click
-      prop:content={blockedReason ?? ""}
-      prop:disabled={!blockedReason}
+      prop:content={props.blockedReason ?? ""}
+      prop:disabled={!props.blockedReason}
     >
       <button
-        class={["chat-queue__action", `chat-queue__${action}`]}
+        class={["chat-queue__action", `chat-queue__${props.action}`]}
         type="button"
-        disabled={disabled && !blockedReason}
-        aria-disabled={disabled || blockedReason ? "true" : undefined}
-        aria-label={t(`chat.queue.${action}QueuedMessage`)}
+        disabled={props.disabled === true && !props.blockedReason}
+        aria-disabled={props.disabled || props.blockedReason ? "true" : undefined}
+        aria-label={t(`chat.queue.${props.action}QueuedMessage`)}
         onClick={() => {
-          if (blockedReason) {
+          if (props.blockedReason) {
             return;
           }
-          if (action === "retry") {
+          if (props.action === "retry") {
             rowProps.controls.onQueueRetry?.(rowProps.item.id);
           } else {
             rowProps.controls.onQueueSteer?.(rowProps.item.id);
           }
         }}
       >
-        {action === "retry" ? <Icon name="refresh" /> : <Icon name="arrowUp" />}
-        <span>{t(`chat.queue.${action}`)}</span>
+        {props.action === "retry" ? <Icon name="refresh" /> : <Icon name="arrowUp" />}
+        <span>{t(`chat.queue.${props.action}`)}</span>
       </button>
     </openclaw-tooltip>
   );
@@ -721,16 +721,16 @@ function ChatQueueItem(rowProps: {
         {item().cancelled ? (
           <ChatQueueCopyAction onCopy={() => rowProps.controls.onQueueCopy?.(rowProps.item.id)} />
         ) : null}
-        {failed() && !editing() && rowProps.controls.onQueueRetry
-          ? renderDeliveryAction("retry")
-          : null}
-        {showsSteer()
-          ? renderDeliveryAction(
-              "steer",
-              !canSteer(),
-              rowProps.controls.availability?.submitDisabledReason,
-            )
-          : null}
+        {failed() && !editing() && rowProps.controls.onQueueRetry ? (
+          <DeliveryAction action="retry" />
+        ) : null}
+        {showsSteer() ? (
+          <DeliveryAction
+            action="steer"
+            disabled={!canSteer()}
+            blockedReason={rowProps.controls.availability?.submitDisabledReason}
+          />
+        ) : null}
         {editing() ? (
           <>
             {mentions()?.length ? (

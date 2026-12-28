@@ -112,7 +112,7 @@ it("retains unchanged row presentation across durable pause refreshes", async ()
     id: `queued-${index}`,
     text: `@Alex $review-queue ${index}`,
     createdAt: index + 1,
-    sendState: "waiting-idle",
+    sendState: index === 49 ? "failed" : "waiting-idle",
     sender: { id: "alex", name: "Alex" },
     mentions: [{ profileId: "alex", start: 0, end: 5 }],
     attachments:
@@ -127,11 +127,16 @@ it("retains unchanged row presentation across durable pause refreshes", async ()
   const onQueueResume = vi.fn();
   const onQueueRetry = vi.fn();
   const onQueueRemove = vi.fn();
+  const onQueueSteer = vi.fn();
   const { container, props } = renderComposerFixture({
     queue,
     onQueueResume,
     onQueueRetry,
     onQueueRemove,
+    onQueueSteer,
+    canAbort: true,
+    onAbort: vi.fn(),
+    queuedEdit: { editingId: null, onEdit: vi.fn(), onCancel: vi.fn() },
   });
   document.body.append(container);
   onTestFinished(() => resetComposerFixture());
@@ -141,6 +146,28 @@ it("retains unchanged row presentation across durable pause refreshes", async ()
   const originalRows = rows();
   const mountedCalls = parserCalls();
   expect(mountedCalls).toBeGreaterThan(0);
+  const controls = () =>
+    rows().flatMap((row) =>
+      Array.from(
+        row.querySelectorAll<HTMLButtonElement>(
+          ".chat-queue__steer, .chat-queue__retry, .chat-queue__remove, .chat-queue__more",
+        ),
+      ),
+    );
+  const changedControls = (previous: readonly HTMLButtonElement[]) => {
+    const next = controls();
+    return (
+      previous.filter((node, index) => node !== next[index]).length +
+      Math.max(0, next.length - previous.length)
+    );
+  };
+  expect(container.querySelectorAll(".chat-queue__steer")).toHaveLength(49);
+  expect(container.querySelectorAll(".chat-queue__retry")).toHaveLength(1);
+  expect(container.querySelectorAll(".chat-queue__remove")).toHaveLength(50);
+  expect(container.querySelectorAll(".chat-queue__more")).toHaveLength(50);
+  const beforePause = controls();
+  const focusedSteer = originalRows[0]!.querySelector<HTMLButtonElement>(".chat-queue__steer")!;
+  focusedSteer.focus();
 
   const paused = queue.map((item) => ({ ...structuredClone(item), sendPaused: true as const }));
   parsed.mockClear();
@@ -154,8 +181,15 @@ it("retains unchanged row presentation across durable pause refreshes", async ()
   rows().forEach((row, index) => expect(row).toBe(originalRows[index]));
   const pauseCalls = parserCalls();
   expect.soft(pauseCalls, "pause-only replacement must not reparse unchanged queue text").toBe(0);
+  const pauseControlChanges = changedControls(beforePause);
+  expect.soft(pauseControlChanges, "pause must retain still-offered queue controls").toBe(0);
+  expect.soft(document.activeElement).toBe(focusedSteer);
+
   await page.getByRole("button", { name: "Resume", exact: true }).click();
   expect(onQueueResume).toHaveBeenCalledOnce();
+  const beforeResume = controls();
+  const focusedRetry = originalRows[49]!.querySelector<HTMLButtonElement>(".chat-queue__retry")!;
+  focusedRetry.focus();
 
   parsed.mockClear();
   renderComposerInto(container, {
@@ -166,6 +200,9 @@ it("retains unchanged row presentation across durable pause refreshes", async ()
   expect(container.querySelector(".chat-queue__paused")).toBeNull();
   const resumeCalls = parserCalls();
   expect.soft(resumeCalls, "resume-only replacement must not reparse unchanged queue text").toBe(0);
+  const resumeControlChanges = changedControls(beforeResume);
+  expect.soft(resumeControlChanges, "Resume must retain still-offered queue controls").toBe(0);
+  expect.soft(document.activeElement).toBe(focusedRetry);
 
   const changed = structuredClone(queue);
   changed[0] = {
@@ -209,6 +246,50 @@ it("retains unchanged row presentation across durable pause refreshes", async ()
   originalRows[1]!.querySelector<HTMLButtonElement>(".chat-queue__remove")!.click();
   expect(onQueueRetry).toHaveBeenCalledExactlyOnceWith("queued-0");
   expect(onQueueRemove).toHaveBeenCalledExactlyOnceWith("queued-1");
+  const currentSteer = () =>
+    originalRows[2]!.querySelector<HTMLButtonElement>(".chat-queue__steer")!;
+  const heldSteer = currentSteer();
+  const nextSteer = vi.fn();
+  const reordered = changed.toReversed();
+  heldSteer.focus();
+  renderComposerInto(container, {
+    ...props,
+    queue: reordered,
+    onQueueSteer: nextSteer,
+    submitDisabledReason: "session history read timed out",
+  });
+  expect
+    .soft(currentSteer(), "a live blocked reason must not replace the offered control")
+    .toBe(heldSteer);
+  expect.soft(document.activeElement).toBe(heldSteer);
+  expect(currentSteer().getAttribute("aria-disabled")).toBe("true");
+  currentSteer().click();
+  expect(nextSteer).not.toHaveBeenCalled();
+  await expect
+    .element(page.getByRole("tooltip").getByText("session history read timed out"))
+    .toBeVisible();
+  renderComposerInto(container, { ...props, queue: reordered, onQueueSteer: nextSteer });
+  expect.soft(currentSteer()).toBe(heldSteer);
+  expect(currentSteer().hasAttribute("aria-disabled")).toBe(false);
+  currentSteer().click();
+  expect(nextSteer).toHaveBeenCalledExactlyOnceWith("queued-2");
+  expect(onQueueSteer).not.toHaveBeenCalled();
+
+  renderComposerInto(container, { ...props, queue: reordered, canAbort: false });
+  expect(container.querySelector(".chat-queue__steer")).toBeNull();
+  expect(heldSteer.isConnected).toBe(false);
+  expect(originalRows[0]!.querySelector(".chat-queue__retry")).not.toBeNull();
+  renderComposerInto(container, {
+    ...props,
+    queue: reordered.filter((item) => item.id !== "queued-1"),
+    canAbort: false,
+  });
+  expect(originalRows[1]!.isConnected).toBe(false);
+  expect(rows()).toHaveLength(49);
+  console.info(
+    "QUEUE_CONTROL_LIFETIME",
+    JSON.stringify({ pauseControlChanges, resumeControlChanges }),
+  );
   console.info(
     "QUEUE_ROW_WORK",
     JSON.stringify({ rows: 50, mountedCalls, pauseCalls, resumeCalls, changedCalls }),
