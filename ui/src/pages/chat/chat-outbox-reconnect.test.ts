@@ -1831,7 +1831,6 @@ it.each(["new", "legacy-no-op", "legacy-refused", "legacy-unreadable"] as const)
     if (failure !== "new") {
       const legacy = JSON.parse(sessionStorage.getItem(key)!);
       legacy.sessions[scopeKey].queue[0].sendPaused = true;
-      reloadChatDocumentStorage([]);
       sessionStorage.setItem(key, JSON.stringify(legacy));
     }
     const get = sessionStorage.getItem.bind(sessionStorage);
@@ -1859,6 +1858,7 @@ it.each(["new", "legacy-no-op", "legacy-refused", "legacy-unreadable"] as const)
       throw new DOMException("Storage is full", "QuotaExceededError");
     });
     try {
+      expect(host.chatQueue.map((row) => row.id)).toEqual(["paused"]);
       await handleAbortChat(host, { scope: "session" });
       expect(host.chatError).toBeNull();
       expect(host.lastError).toBeNull();
