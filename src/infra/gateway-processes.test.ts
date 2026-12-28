@@ -6,6 +6,7 @@ import { getWindowsPowerShellExePath, getWindowsSystem32ExePath } from "./window
 const spawn = vi.hoisted(() => vi.fn());
 const readFile = vi.hoisted(() => vi.fn());
 const listeners = vi.hoisted(() => vi.fn());
+const parentOf = vi.hoisted(() => vi.fn());
 const readOwner = vi.hoisted(() =>
   vi.fn<typeof import("./gateway-owner-lease.js").readGatewayOwnerLease>(),
 );
@@ -40,6 +41,9 @@ vi.mock("./gateway-owner-lease.js", () => ({
   readGatewayOwnerLeaseAsync: readOwnerAsync,
 }));
 
+// mock-isolation: Inject process parents without reading host process tables.
+vi.mock("@openclaw/proc-safe/identity", () => ({ readProcessIdentity: parentOf }));
+
 // mock-isolation: Keep synthetic process-safety cases independent of global logger state.
 vi.mock("../logging/subsystem.js", () => ({
   createSubsystemLogger: vi.fn(() => ({ debug: vi.fn() })),
@@ -49,6 +53,7 @@ const {
   findVerifiedGatewayListenerPidsOnPortSync: find,
   findVerifiedGatewayListenerPidsOnPort: findAsync,
   signalVerifiedGatewayPidSync: signal,
+  stopVerifiedGatewayPidSync: stop,
 } = await import("./gateway-processes.js");
 
 const output = (stdout: string) => ({ error: null, status: 0, stdout });
@@ -90,7 +95,9 @@ function gatewayOwner(
 
 describe("gateway-processes", () => {
   beforeEach(() =>
-    [spawn, readFile, listeners, readOwner, readOwnerAsync].forEach((mock) => mock.mockReset()),
+    [spawn, readFile, listeners, parentOf, readOwner, readOwnerAsync].forEach((mock) =>
+      mock.mockReset(),
+    ),
   );
 
   afterEach(() => vi.restoreAllMocks());
@@ -122,6 +129,30 @@ describe("gateway-processes", () => {
       }
     },
   );
+
+  it.each([
+    [
+      "the resident launcher that supervises it",
+      "node\0/opt/openclaw/openclaw.mjs\0gateway\0",
+      400,
+    ],
+    [
+      "a resident launcher that reloaded itself",
+      "node\0/home/u/.openclaw/git-install/openclaw-launcher.mjs\0gateway\0",
+      400,
+    ],
+    ["the gateway itself under a shell", "bash\0-l\0", 500],
+  ])("stops a gateway through %s", (_case, parentArgv, expected) => {
+    mockProcessPlatform("linux");
+    parentOf.mockImplementation((pid: number) => (pid === 500 ? { pid, parentPid: 400 } : null));
+    readFile.mockImplementation((file: string) =>
+      file === "/proc/400/cmdline" ? parentArgv : "openclaw-gateway\0gateway\0",
+    );
+    const killSpy = spyOnKill();
+
+    expect(stop(500, { port: 18789 })).toBe(expected);
+    expect(killSpy).toHaveBeenCalledExactlyOnceWith(expected, "SIGTERM");
+  });
 
   it("dedupes and filters verified gateway listener pids on unix and windows", () => {
     mockProcessPlatform("linux");

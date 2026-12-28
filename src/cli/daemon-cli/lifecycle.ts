@@ -27,7 +27,7 @@ import { readGatewayOwnerLease } from "../../infra/gateway-owner-lease.js";
 import {
   findVerifiedGatewayListenerPidsOnPortSync,
   formatGatewayPidList,
-  signalVerifiedGatewayPidSync,
+  stopVerifiedGatewayPidSync,
 } from "../../infra/gateway-processes.js";
 import { getGatewayServiceInstallationContext } from "../../infra/gateway-service-installation-context.js";
 import { captureStalledGatewayStartup } from "../../infra/gateway-startup-owner.js";
@@ -173,8 +173,8 @@ async function stopGatewayWithoutServiceManager(
     }
     return null;
   }
-  for (const pid of pids) {
-    signalVerifiedGatewayPidSync(pid, "SIGTERM", { env, port });
+  const stopped = pids.map((pid) => stopVerifiedGatewayPidSync(pid, { env, port }));
+  for (const pid of stopped) {
     appendGatewayLifecycleAudit({
       action: "stop",
       source: "cli",
@@ -184,7 +184,7 @@ async function stopGatewayWithoutServiceManager(
   }
   return {
     result: "stopped" as const,
-    message: `Gateway stop signal sent to unmanaged process${pids.length === 1 ? "" : "es"} on port ${port}: ${formatGatewayPidList(pids)}.`,
+    message: `Gateway stop signal sent to unmanaged process${stopped.length === 1 ? "" : "es"} on port ${port}: ${formatGatewayPidList(stopped)}.`,
   };
 }
 

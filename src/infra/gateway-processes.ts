@@ -1,9 +1,12 @@
+import path from "node:path";
 import { uniqueValues } from "@openclaw/normalization-core/string-normalization";
+import { readProcessIdentity } from "@openclaw/proc-safe/identity";
 import { getAsyncWorkSignal } from "../shared/async-work-scope.js";
 import { readGatewayLockProcessCmdline } from "./gateway-lock-process.js";
 import { readGatewayOwnerLease, readGatewayOwnerLeaseAsync } from "./gateway-owner-lease.js";
 import type { GatewayOwnerLeaseIdentity } from "./gateway-owner-lease.types.js";
 import { classifyOpenClawArgv } from "./gateway-process-argv.js";
+import { GIT_RELEASE_LAUNCHER } from "./git-release-paths.js";
 import { findGatewayPidsOnPortSync as findUnixGatewayPidsOnPortSync } from "./restart-stale-pids.js";
 import { resolveSqliteInspectionSignal } from "./sqlite-readonly-worker-context.js";
 import { readWindowsListeningPidsOnPortSync } from "./windows-port-pids.js";
@@ -69,6 +72,10 @@ export function signalVerifiedGatewayPidSync(
   if (inspectGatewayProcess(pid, context).kind !== "openclaw") {
     throw new Error(`refusing to signal non-gateway process pid ${pid}`);
   }
+  signalLivePid(pid, signal);
+}
+
+function signalLivePid(pid: number, signal: NodeJS.Signals): void {
   try {
     process.kill(pid, signal);
   } catch (err) {
@@ -76,6 +83,40 @@ export function signalVerifiedGatewayPidSync(
       throw err;
     }
   }
+}
+
+export function stopVerifiedGatewayPidSync(
+  pid: number,
+  context: GatewayProcessContext = {},
+): number {
+  const launcher = resolveGitReleaseLauncherPid(pid, context);
+  if (launcher === undefined) {
+    signalVerifiedGatewayPidSync(pid, "SIGTERM", context);
+    return pid;
+  }
+  signalLivePid(launcher, "SIGTERM");
+  return launcher;
+}
+
+function resolveGitReleaseLauncherPid(pid: number, context: GatewayProcessContext) {
+  if (process.platform === "win32" || inspectGatewayProcess(pid, context).kind !== "openclaw") {
+    return undefined;
+  }
+  let parentPid: number | undefined;
+  try {
+    parentPid = readProcessIdentity(pid)?.parentPid;
+  } catch {
+    return undefined;
+  }
+  if (!parentPid || parentPid <= 1 || parentPid === process.pid) {
+    return undefined;
+  }
+  const argv =
+    readGatewayLockProcessCmdline(parentPid, process.platform, 1000, undefined, context.env) ?? [];
+  return argv.some((arg) => path.basename(arg) === GIT_RELEASE_LAUNCHER) ||
+    inspectGatewayProcess(parentPid, { env: context.env }).kind === "openclaw"
+    ? parentPid
+    : undefined;
 }
 
 export function findVerifiedGatewayListenerPidsOnPortSync(

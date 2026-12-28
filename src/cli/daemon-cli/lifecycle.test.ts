@@ -104,6 +104,13 @@ vi.mock("../../infra/gateway-processes.js", () => ({
     ...args: Parameters<typeof findVerifiedGatewayListenerPidsOnPortSync>
   ) => findVerifiedGatewayListenerPidsOnPortSync(...args),
   signalVerifiedGatewayPidSync,
+  stopVerifiedGatewayPidSync: (
+    pid: number,
+    context: Parameters<typeof signalVerifiedGatewayPidSync>[2],
+  ) => {
+    signalVerifiedGatewayPidSync(pid, "SIGTERM", context);
+    return pid;
+  },
   formatGatewayPidList: (pids: number[]) => formatGatewayPidList(pids),
 }));
 
