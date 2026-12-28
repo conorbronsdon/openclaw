@@ -51,12 +51,15 @@ export function MessageWorkContext(props: {
     const panel = app.plugins
       .registrations("panels")
       .find((entry) => `plugin:${entry.key}/` === page);
-    if (
-      panel &&
-      !panel.signal.aborted &&
-      panel.value.openReference?.({ sessionKey, agentId: props.agentId, detail })
-    ) {
-      event.preventDefault();
+    if (!panel || panel.signal.aborted) {
+      return;
+    }
+    try {
+      if (panel.value.openReference?.({ sessionKey, agentId: props.agentId, detail })) {
+        event.preventDefault();
+      }
+    } catch (error) {
+      app.plugins.reportError(panel.pluginId, error);
     }
   }
   return (

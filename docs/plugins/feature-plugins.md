@@ -201,7 +201,7 @@ host.ui.registerPanel({ id: "activity", label: "Activity", icon: "activity", mou
 the specified or selected session. Link documents with `host.navigation.pageHref(...)`
 to a registered page that calls `openPanel`.
 
-For context `page` set to `plugin:<pluginId>/<panelId>/` (including the final slash),
+For context with `detail` and `page` set to `plugin:<pluginId>/<panelId>/` (including the final slash),
 only that panel's optional `openReference({ sessionKey, detail })` receives taps.
 Check permissions, open the item and return `true`; otherwise return `false` to expand.
 
