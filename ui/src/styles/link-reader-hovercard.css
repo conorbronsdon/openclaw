@@ -14,6 +14,12 @@
     transform var(--duration-normal) var(--ease-out);
 }
 
+.link-reader-hovercard:has(.link-reader-hovercard__error-source[role="status"]) {
+  width: fit-content;
+  max-width: calc(100vw - 24px);
+  min-height: 0;
+}
+
 .link-reader-hovercard[data-side="bottom"] {
   transform: translateY(5px) scale(0.99);
   transform-origin: top left;
