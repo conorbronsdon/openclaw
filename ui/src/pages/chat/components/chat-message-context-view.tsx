@@ -71,7 +71,7 @@ export function MessageWorkContext(props: {
       if (handled === true) {
         event.preventDefault();
       } else if (handled) {
-        void Promise.resolve(handled).catch((error) =>
+        void Promise.resolve(handled).catch((error: unknown) =>
           app.plugins.reportError(panel.pluginId, error),
         );
       }
