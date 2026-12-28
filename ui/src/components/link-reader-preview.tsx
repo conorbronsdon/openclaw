@@ -293,7 +293,7 @@ const githubHints = [
   [/reconnect the (?:agent's )?github identity/i, () => t("linkReader.reconnectGitHub")],
   [/gateway\.controlUi\.github\.token/, () => t("linkReader.gatewayGitHub")],
   [/^GitHub access denied/, () => t("linkReader.checkGitHub")],
-  [/check GitHub availability/i, () => t("linkReader.githubOffline")],
+  [/^Could not reach GitHub\b/i, () => t("linkReader.githubOffline")],
   [/\bretry\b|please try again/i, () => t("linkReader.retryLater")],
 ] as const;
 
@@ -379,6 +379,10 @@ const renderPreviewContent = createPreviewRenderer<{
 }>(
   (props) => {
     const preview = () => props.value.preview;
+    const cachedLabel = () =>
+      props.value.error && githubNotice(preview())
+        ? t("linkReader.refreshUnavailable")
+        : t("linkReader.cachedPreview");
     const timestamp = () => preview().badge?.timestamp ?? preview().createdAt;
     const authorHref = () => linkReaderAuthorHref(preview().authorUrl, preview().href);
     const author = () => (
@@ -415,7 +419,7 @@ const renderPreviewContent = createPreviewRenderer<{
               </Show>
             }
           >
-            <span class="link-reader-hovercard__time">{t("linkReader.cachedPreview")}</span>
+            <span class="link-reader-hovercard__time">{cachedLabel()}</span>
           </Show>
         </div>
         <CardLink class="link-reader-hovercard__title" href={preview().href}>

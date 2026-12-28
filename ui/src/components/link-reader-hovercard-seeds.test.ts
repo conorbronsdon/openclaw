@@ -29,7 +29,7 @@ const details = {
   updatedAt: "2026-07-05T09:55:00Z",
 };
 
-function createSeededLink(pluginId = TEST_LINK_READER.pluginId) {
+function createSeededLink() {
   const pending = createDeferred<unknown>();
   const client = {
     request: vi.fn().mockReturnValue(pending.promise),
@@ -40,7 +40,7 @@ function createSeededLink(pluginId = TEST_LINK_READER.pluginId) {
   const provider = document.createElement(TAG) as LinkReaderHovercardProvider;
   provider.client = client as unknown as GatewayBrowserClient;
   provider.agentId = "row-agent";
-  provider.readers = [{ ...TEST_LINK_READER, pluginId }];
+  provider.readers = [TEST_LINK_READER];
   provider.previewSeeds = [seed];
   const anchor = document.createElement("a");
   anchor.href = PR_HREF + "#discussion_r1";
@@ -187,11 +187,10 @@ describe("GitHub hovercards with authorized session details", () => {
   });
 
   it("retains the cached card through failure and reentry without bypassing request backoff", async () => {
-    const { pending, client, anchor } = createSeededLink("github");
-    const message = "Try again in 40 seconds.";
+    const { pending, client, anchor } = createSeededLink();
+    const message = "GitHub API rate limit reached. Retry after 40 minutes.";
     await hover(anchor);
-    const rateLimit = "GitHub API rate limit exceeded (HTTP 429). Wait 40 seconds and retry.";
-    pending.reject(new GatewayRequestError({ code: "UNAVAILABLE", message: rateLimit }));
+    pending.reject(new GatewayRequestError({ code: "UNAVAILABLE", message }));
     await vi.advanceTimersByTimeAsync(0);
     expect(hovercard()?.textContent).toContain(seed.title);
     expect(hovercard()?.textContent).toContain("Cached details");
