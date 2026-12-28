@@ -339,6 +339,7 @@ describe("openclaw-link-reader-hovercard-provider", () => {
     connect(provider, vi.fn().mockResolvedValue(value));
     await hover(anchor);
     expect(card()?.textContent).toContain("Preview not available");
+    expect(card()?.textContent).toContain("Try again or open the original.");
     expect(card()?.textContent).not.toContain("Wrong");
   });
 

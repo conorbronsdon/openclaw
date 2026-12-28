@@ -284,29 +284,28 @@ export function renderLoading(card: HTMLDivElement, afterCommit: () => void): vo
   renderLoadingContent(card, undefined, afterCommit);
 }
 
-function githubNotice(target: LinkReaderTarget) {
-  return target.reader.pluginId === "github" ? t("linkReader.previewNotAvailable") : "";
-}
-
+const githubNotice = (target: LinkReaderTarget) =>
+  target.reader.pluginId === "github" ? t("linkReader.previewNotAvailable") : "";
 const githubHints = [
   [/reload the dashboard and retry/i, () => t("linkReader.reloadGitHub")],
   [/retry or reconnect/i, () => t("linkReader.retryGitHub")],
   [/reconnect the (?:agent's )?github identity/i, () => t("linkReader.reconnectGitHub")],
+  [/gateway\.controlUi\.github\.token/, () => t("linkReader.gatewayGitHub")],
   [/^GitHub access denied/, () => t("linkReader.checkGitHub")],
   [/\bretry\b/i, () => t("linkReader.retryLater")],
 ] as const;
 
 function githubHint(message: string) {
   const seconds = /Wait (\d+) seconds and retry\.$/.exec(message)?.[1];
-  return seconds
-    ? t("linkReader.retrySeconds", { seconds })
-    : githubHints.find(([pattern]) => pattern.test(message))?.[1]();
+  const hint = githubHints.find(([pattern]) => pattern.test(message))?.[1];
+  const fallback = message === t("linkReader.unavailable") ? message : undefined;
+  return seconds ? t("linkReader.retrySeconds", { seconds }) : (hint?.() ?? fallback);
 }
 
-function ErrorNotice(props: { message: () => string; target: LinkReaderTarget }) {
+function ErrorNotice(props: { message?: () => string; target: LinkReaderTarget }) {
   const github = () => githubNotice(props.target);
   const style = () => (github() ? "link-reader-hovercard__header" : "link-reader-hovercard__error");
-  const text = () => (github() ? githubHint(props.message()) : props.message());
+  const text = () => (github() ? githubHint(props.message?.() ?? "") : props.message?.());
   return (
     <Show when={text()}>
       <p class={style()} role="status">
@@ -447,9 +446,7 @@ const renderPreviewContent = createPreviewRenderer<{
             </For>
           </span>
         </div>
-        <Show when={props.value.error}>
-          {(error) => <ErrorNotice target={preview()} message={error()} />}
-        </Show>
+        <ErrorNotice target={preview()} message={props.value.error} />
       </>
     );
   },

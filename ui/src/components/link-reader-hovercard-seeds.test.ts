@@ -193,6 +193,7 @@ describe("GitHub hovercards with authorized session details", () => {
     const rateLimit = "GitHub API rate limit exceeded (HTTP 429). Wait 40 seconds and retry.";
     pending.reject(new GatewayRequestError({ code: "UNAVAILABLE", message: rateLimit }));
     await vi.advanceTimersByTimeAsync(0);
+    expect(hovercard()?.textContent).toContain(seed.title);
     expect(hovercard()?.textContent).toContain("Cached details");
     expect(hovercard()?.textContent).toContain(message);
     leave(anchor);
