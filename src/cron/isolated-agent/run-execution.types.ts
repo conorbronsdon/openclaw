@@ -70,5 +70,6 @@ export type CronRunExecutionParams = Pick<
         Partial<Omit<CronAgentExecutionPhaseUpdate, "jobId" | "phase">>,
     ) => void;
     onPromptCompleted?: (runs: readonly CronCompletedPromptRun[]) => void;
+    beforeCandidate?: () => void;
     runStartedAt?: number;
   };

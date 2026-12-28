@@ -303,6 +303,7 @@ export function createCronPromptExecutor(
         const liveAuth = resolveLiveAuth(providerOverride);
         params.lifecycle.beginAttempt();
         attemptMediaTaskIds = getGeneratedMediaTaskIdsForSessionKey(params.runSessionKey);
+        params.beforeCandidate?.();
         if (params.abortSignal?.aborted) {
           throw new Error(params.abortReason());
         }

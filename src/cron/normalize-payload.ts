@@ -56,6 +56,7 @@ function hasAgentTurnOnlyPayloadHint(payload: UnknownRecord): boolean {
     "fallbacks" in payload ||
     "thinking" in payload ||
     "timeoutSeconds" in payload ||
+    "tokenBudget" in payload ||
     typeof payload.lightContext === "boolean" ||
     typeof payload.skipIfScratchEmpty === "boolean" ||
     typeof payload.includeReasoning === "boolean" ||
@@ -197,6 +198,7 @@ export function normalizeCronPayload(payload: UnknownRecord, authored = false): 
       delete next.model;
       delete next.fallbacks;
       delete next.thinking;
+      delete next.tokenBudget;
       delete next.lightContext;
       delete next.skipIfScratchEmpty;
       delete next.includeReasoning;
