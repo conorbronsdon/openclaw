@@ -7,7 +7,7 @@ import { DEFAULT_ACCOUNT_ID } from "openclaw/plugin-sdk/setup";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawConfig } from "../runtime-api.js";
 import { inspectMattermostAccount, isMattermostConfigured } from "./mattermost/accounts.js";
-import { mattermostSetupAdapter } from "./setup-core.js";
+import { mattermostSetupContract } from "./setup-core.js";
 import { mattermostSetupWizard } from "./setup-surface.js";
 import type { MattermostConfig } from "./types.js";
 
@@ -39,7 +39,7 @@ describe("mattermost setup", () => {
   });
 
   it("validates env and explicit credential requirements", () => {
-    const validateInput = mattermostSetupAdapter.validateInput;
+    const validateInput = mattermostSetupContract.validateInput;
     if (!validateInput) {
       throw new Error("Expected Mattermost setup validateInput");
     }
@@ -60,7 +60,7 @@ describe("mattermost setup", () => {
 
   it("applies normalized config for default and named accounts", () => {
     normalizeMattermostBaseUrl.mockReturnValue(baseUrl);
-    const applyAccountConfig = mattermostSetupAdapter.applyAccountConfig;
+    const applyAccountConfig = mattermostSetupContract.applyAccountConfig;
     const apply = (cfg: OpenClawConfig, accountId: string, name: string, botToken: string) =>
       applyAccountConfig({ cfg, accountId, input: { name, botToken, httpUrl: baseUrl } });
     expect(apply(config(), DEFAULT_ACCOUNT_ID, "Default", "tok")).toEqual(
@@ -112,7 +112,7 @@ describe("mattermost setup", () => {
         id: "mattermost",
         meta: { label: "Mattermost" },
         config: { listAccountIds: () => [DEFAULT_ACCOUNT_ID] },
-        setup: mattermostSetupAdapter,
+        setupContract: mattermostSetupContract,
       } as never,
       wizard: mattermostSetupWizard,
     });
