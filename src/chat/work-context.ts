@@ -29,6 +29,9 @@ export function captureChatWorkContext(context: ChatWorkContext): ChatWorkContex
       snapshot[key] = value;
     }
   }
+  if (snapshot.page.startsWith("plugin:") && snapshot.page !== context.page.trim()) {
+    snapshot.page = "plugin";
+  }
   const detail = context.detail;
   if (detail) {
     snapshot.detail = Object.fromEntries(

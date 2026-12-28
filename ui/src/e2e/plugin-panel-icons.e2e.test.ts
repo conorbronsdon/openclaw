@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { copyBundledPluginMetadata } from "../../../scripts/copy-bundled-plugin-metadata.mts";
+import { captureChatWorkContext } from "../../../src/chat/work-context.ts";
 import {
   buildPluginControlUi,
   writePluginBuildManifest,
@@ -236,6 +237,8 @@ suite.define(() => {
   );
   it("offers a saved reference only to its own panel and otherwise expands it", async () => {
     await suite.withPage({ viewport: { width: 1280, height: 850 } }, async ({ page }) => {
+      const longKey = "plugin:panel-fixture/".padEnd(61, "a") + "/";
+      expect(captureChatWorkContext({ page: longKey + "a" }).page).not.toBe(longKey);
       const gateway = await installMockGateway(page, {
         sessionKey,
         featureMethods: [
