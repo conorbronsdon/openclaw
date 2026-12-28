@@ -288,14 +288,19 @@ function githubNotice(target: LinkReaderTarget) {
   return target.reader.pluginId === "github" ? t("linkReader.previewNotAvailable") : "";
 }
 
+const githubHints = [
+  [/reload the dashboard and retry/i, () => t("linkReader.reloadGitHub")],
+  [/retry or reconnect/i, () => t("linkReader.retryGitHub")],
+  [/reconnect the (?:agent's )?github identity/i, () => t("linkReader.reconnectGitHub")],
+  [/^GitHub access denied/, () => t("linkReader.checkGitHub")],
+  [/\bretry\b/i, () => t("linkReader.retryLater")],
+] as const;
+
 function githubHint(message: string) {
-  if (message.startsWith("GitHub API rate limit exceeded")) {
-    const seconds = /Wait (\d+) seconds and retry\.$/.exec(message)?.[1];
-    return seconds ? t("linkReader.retrySeconds", { seconds }) : t("linkReader.retryLater");
-  }
-  return /reconnect the (?:agent's )?github identity/i.test(message)
-    ? t("linkReader.reconnectGitHub")
-    : "";
+  const seconds = /Wait (\d+) seconds and retry\.$/.exec(message)?.[1];
+  return seconds
+    ? t("linkReader.retrySeconds", { seconds })
+    : githubHints.find(([pattern]) => pattern.test(message))?.[1]();
 }
 
 function ErrorNotice(props: { message: () => string; target: LinkReaderTarget }) {
@@ -318,6 +323,7 @@ const renderErrorContent = createPreviewRenderer<{
   (props) => {
     const target = () => props.value.target;
     const quiet = () => githubNotice(target());
+    const header = "link-reader-hovercard__header";
     const item = () => parseGitHubLinkTarget(target().href);
     const sourceLabel = () => {
       const current = item();
@@ -329,9 +335,7 @@ const renderErrorContent = createPreviewRenderer<{
     };
     return (
       <>
-        <div
-          class={quiet() ? "link-reader-hovercard__header" : "link-reader-hovercard__error-header"}
-        >
+        <div class={quiet() ? header : "link-reader-hovercard__error-header"}>
           <span class="link-reader-hovercard__error-source" role={quiet() ? "status" : undefined}>
             <Show when={quiet() || item()}>
               <BrandIcon name="github" />

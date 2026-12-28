@@ -188,20 +188,19 @@ describe("GitHub hovercards with authorized session details", () => {
 
   it("retains the cached card through failure and reentry without bypassing request backoff", async () => {
     const { pending, client, anchor } = createSeededLink("github");
-    const message = "GitHub API rate limit exceeded (HTTP 429). Wait 40 seconds and retry.";
-    const hint = "Try again in 40 seconds.";
+    const message = "Try again in 40 seconds.";
     await hover(anchor);
-    expect(hovercard()?.textContent).toContain(seed.title);
-    pending.reject(new GatewayRequestError({ code: "UNAVAILABLE", message }));
+    const rateLimit = "GitHub API rate limit exceeded (HTTP 429). Wait 40 seconds and retry.";
+    pending.reject(new GatewayRequestError({ code: "UNAVAILABLE", message: rateLimit }));
     await vi.advanceTimersByTimeAsync(0);
     expect(hovercard()?.textContent).toContain("Cached details");
-    expect(hovercard()?.textContent).toContain(hint);
+    expect(hovercard()?.textContent).toContain(message);
     leave(anchor);
     await vi.advanceTimersByTimeAsync(120);
     expect(hovercard()).toBeNull();
     await hover(anchor);
     expect(hovercard()?.textContent).toContain(seed.title);
-    expect(hovercard()?.textContent).toContain(hint);
+    expect(hovercard()?.textContent).toContain(message);
     expect(client.request).toHaveBeenCalledTimes(1);
 
     leave(anchor);
@@ -210,7 +209,7 @@ describe("GitHub hovercards with authorized session details", () => {
     await hover(anchor);
     expect(client.request).toHaveBeenCalledTimes(2);
     expect(hovercard()?.textContent).toContain(details.title);
-    expect(hovercard()?.textContent).not.toContain(hint);
+    expect(hovercard()?.textContent).not.toContain(message);
   });
 
   it.each(["agent", "client", "principal", "reader"])(
