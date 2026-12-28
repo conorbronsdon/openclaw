@@ -299,19 +299,17 @@ describe("openclaw-link-reader-hovercard-provider", () => {
     },
   ])("caches the failed preview with its identity and source link for $label", async (scenario) => {
     const { anchor, provider } = createLink(scenario.url, [scenario.reader]);
-    const message = "GitHub API rate limit reached. Retry after 40 minutes.";
+    const message =
+      "GitHub authentication failed (HTTP 401). Reconnect the GitHub identity in Settings.";
     const request = connect(
       provider,
       vi.fn().mockRejectedValue(new GatewayRequestError({ code: "UNAVAILABLE", message })),
     );
     await hover(anchor);
     const status = scenario.branded ? "Preview not available" : message;
-    if (scenario.branded) {
-      expect(card()?.textContent).not.toContain(message);
-      expect(card()?.textContent).not.toContain("Couldn’t load preview");
-    } else {
-      expect(card()?.textContent).toContain("Couldn’t load preview");
-    }
+    const hint = scenario.branded ? "Reconnect GitHub in Settings." : message;
+    expect(card()?.textContent).toContain(hint);
+    expect(card()?.textContent?.includes("Couldn’t load preview")).toBe(!scenario.branded);
     const source = card()?.querySelector(".link-reader-hovercard__error-source");
     expect(source?.textContent?.trim()).toBe(scenario.branded ? status : scenario.label);
     expect(Boolean(source?.querySelector("svg.icon--filled"))).toBe(scenario.branded);

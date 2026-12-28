@@ -284,11 +284,30 @@ export function renderLoading(card: HTMLDivElement, afterCommit: () => void): vo
   renderLoadingContent(card, undefined, afterCommit);
 }
 
-function ErrorNotice(props: { message: () => string }) {
+function githubNotice(target: LinkReaderTarget) {
+  return target.reader.pluginId === "github" ? t("linkReader.previewNotAvailable") : "";
+}
+
+function githubHint(message: string) {
+  if (message.startsWith("GitHub API rate limit exceeded")) {
+    const seconds = /Wait (\d+) seconds and retry\.$/.exec(message)?.[1];
+    return seconds ? t("linkReader.retrySeconds", { seconds }) : t("linkReader.retryLater");
+  }
+  return /reconnect the (?:agent's )?github identity/i.test(message)
+    ? t("linkReader.reconnectGitHub")
+    : "";
+}
+
+function ErrorNotice(props: { message: () => string; target: LinkReaderTarget }) {
+  const github = () => githubNotice(props.target);
+  const style = () => (github() ? "link-reader-hovercard__header" : "link-reader-hovercard__error");
+  const text = () => (github() ? githubHint(props.message()) : props.message());
   return (
-    <p class="link-reader-hovercard__error" role="status">
-      {props.message()}
-    </p>
+    <Show when={text()}>
+      <p class={style()} role="status">
+        {text()}
+      </p>
+    </Show>
   );
 }
 
@@ -298,12 +317,9 @@ const renderErrorContent = createPreviewRenderer<{
 }>(
   (props) => {
     const target = () => props.value.target;
-    const quiet = () => target().reader.linkReader.detailMethod === "github.detail";
+    const quiet = () => githubNotice(target());
     const item = () => parseGitHubLinkTarget(target().href);
     const sourceLabel = () => {
-      if (quiet()) {
-        return t("linkReader.previewNotAvailable");
-      }
       const current = item();
       return current
         ? t(current.kind === "pull" ? "linkReader.previewPullRequest" : "linkReader.previewIssue", {
@@ -320,7 +336,7 @@ const renderErrorContent = createPreviewRenderer<{
             <Show when={quiet() || item()}>
               <BrandIcon name="github" />
             </Show>
-            <span>{sourceLabel()}</span>
+            <span>{quiet() || sourceLabel()}</span>
           </span>
           <CardLink class="link-reader-hovercard__error-open" href={target().href}>
             {t("linkReader.openExternal", { provider: target().reader.label })}
@@ -329,21 +345,16 @@ const renderErrorContent = createPreviewRenderer<{
             </span>
           </CardLink>
         </div>
-        <Show when={!quiet()}>
-          <div class="link-reader-hovercard__error-body">
+        <div class={quiet() ? undefined : "link-reader-hovercard__error-body"}>
+          <Show when={!quiet()}>
             <div class="link-reader-hovercard__title">{t("linkReader.previewUnavailable")}</div>
-            <ErrorNotice message={props.value.message} />
-          </div>
-        </Show>
+          </Show>
+          <ErrorNotice target={target()} message={props.value.message} />
+        </div>
       </>
     );
   },
-  ({ target }) =>
-    t(
-      target.reader.linkReader.detailMethod === "github.detail"
-        ? "linkReader.previewNotAvailable"
-        : "linkReader.previewUnavailable",
-    ),
+  ({ target }) => githubNotice(target) || t("linkReader.previewUnavailable"),
 );
 
 export function renderPreviewError(
@@ -432,7 +443,9 @@ const renderPreviewContent = createPreviewRenderer<{
             </For>
           </span>
         </div>
-        <Show when={props.value.error}>{(error) => <ErrorNotice message={error()} />}</Show>
+        <Show when={props.value.error}>
+          {(error) => <ErrorNotice target={preview()} message={error()} />}
+        </Show>
       </>
     );
   },

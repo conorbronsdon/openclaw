@@ -70,6 +70,9 @@ const enLinkReader = {
     patchUnavailable:
       "This view doesn’t show a line-by-line comparison. Open the original to inspect this file.",
     unavailableTitle: "Couldn’t load this item",
+    retrySeconds: "Try again in {seconds} seconds.",
+    retryLater: "Try again later.",
+    reconnectGitHub: "Reconnect GitHub in Settings.",
     previewNotAvailable: "Preview not available",
     previewUnavailable: "Couldn’t load preview",
     previewPullRequest: "PR {reference}",

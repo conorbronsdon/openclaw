@@ -408,14 +408,8 @@ export class HovercardOwner {
         this.show(anchor, request.preview);
       }
     } else if (request?.state === "error" && (this.hovercard.card || this.hovercard.held)) {
-      const preview = request.preview ?? this.seedPreview(target);
-      this.show(
-        anchor,
-        preview,
-        true,
-        preview && target.reader.linkReader.detailMethod === "github.detail"
-          ? undefined
-          : () => linkReaderErrorMessage(request.error),
+      this.show(anchor, request.preview ?? this.seedPreview(target), true, () =>
+        linkReaderErrorMessage(request.error),
       );
     }
   }
