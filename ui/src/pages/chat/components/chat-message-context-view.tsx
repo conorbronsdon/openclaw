@@ -30,12 +30,19 @@ export function visibleMessageContext(
 export function MessageWorkContext(props: {
   message: unknown;
   sessionKey?: string;
+  agentId?: string;
   contextVisibility?: "references" | "hidden";
 }) {
   const app = useOptionalApplication();
   const attached = createMemo(() => visibleMessageContext(props.message, props.contextVisibility));
   const snapshot = () => attached()!.snapshot;
   function openReference(event: MouseEvent) {
+    if (
+      event.currentTarget instanceof HTMLElement &&
+      event.currentTarget.closest("details")?.open
+    ) {
+      return;
+    }
     const { page, detail } = snapshot();
     const sessionKey = props.sessionKey;
     if (!app || !sessionKey || !detail || !page.startsWith("plugin:")) {
@@ -44,7 +51,11 @@ export function MessageWorkContext(props: {
     const panel = app.plugins
       .registrations("panels")
       .find((entry) => `plugin:${entry.key}/` === page);
-    if (panel && !panel.signal.aborted && panel.value.openReference?.({ sessionKey, detail })) {
+    if (
+      panel &&
+      !panel.signal.aborted &&
+      panel.value.openReference?.({ sessionKey, agentId: props.agentId, detail })
+    ) {
       event.preventDefault();
     }
   }

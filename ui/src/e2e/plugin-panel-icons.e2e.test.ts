@@ -236,7 +236,7 @@ suite.define(() => {
   );
   it("offers a saved reference only to its own panel and otherwise expands it", async () => {
     await suite.withPage({ viewport: { width: 1280, height: 850 } }, async ({ page }) => {
-      await installMockGateway(page, {
+      const gateway = await installMockGateway(page, {
         sessionKey,
         featureMethods: [
           ...defaultControlUiFeatureMethods,
@@ -272,17 +272,18 @@ suite.define(() => {
         route.fulfill({
           contentType: "text/javascript",
           body: `export default {id:"panel-fixture",activate(host) {
-          host.ui.registerPanel({id:"activity",label:"Activity",mount(){},openReference({detail,sessionKey}) {
-            document.title = sessionKey + ":" + detail.cardId;
+          host.ui.registerPanel({id:"activity",label:"Activity",mount(){},openReference({detail,sessionKey,agentId}) {
+            document.title = agentId + ":" + sessionKey + ":" + detail.cardId;
             return true;
           }});
         }};`,
         }),
       );
       await page.goto(controlUiSessionUrl(suite.server.baseUrl, sessionKey));
+      await gateway.waitForRequest("plugins.controlUi.report");
       const labels = page.locator(".chat-context-attachment__summary");
       await labels.last().click();
-      expect(await page.title()).toBe(`${sessionKey}:saved`);
+      expect(await page.title()).toBe(`main:${sessionKey}:saved`);
       await labels.first().click();
       await labels.nth(1).click();
       expect(
