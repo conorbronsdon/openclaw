@@ -298,14 +298,15 @@ const githubHints = [
   [/^GitHub access denied/, () => t("linkReader.checkGitHub")],
   [/^Could not reach GitHub\b/i, () => t("linkReader.githubOffline")],
   [/^GitHub (?:response|commit returned)/i, () => t("linkReader.invalidReply")],
-  [/\bretry\b|please try again/i, () => t("linkReader.retryLater")],
+  [/^GitHub request timed out/, () => t("linkReader.previewTimeout")],
+  [/^GitHub identity verification is rate limited/, () => t("linkReader.verifyLater")],
+  [/^GitHub API rate limit/, () => t("linkReader.rateLimited")],
+  [/\bretry\b|please try again|unavailable during gateway/i, () => t("linkReader.unavailable")],
 ] as const;
 function githubHint(message = "", cached?: boolean) {
-  const seconds = /Wait (\d+) seconds and retry\.$/.exec(message)?.[1];
-  const hint = githubHints.find(([pattern]) => pattern.test(message))?.[1];
   const stale = cached && message && t("linkReader.refreshUnavailable");
   const fallback = message === t("linkReader.unavailable") ? message : stale;
-  return seconds ? t("linkReader.retrySeconds", { seconds }) : (hint?.() ?? fallback);
+  return githubHints.find(([pattern]) => pattern.test(message))?.[1]() ?? fallback;
 }
 function ErrorNotice(props: { read?: () => string; quiet: string; cached?: boolean }) {
   const text = () => (props.quiet ? githubHint(props.read?.(), props.cached) : props.read?.());
@@ -350,7 +351,7 @@ const renderErrorContent = createPreviewRenderer<{
             </span>
           </CardLink>
         </div>
-        <div class={quiet() ? undefined : "link-reader-hovercard__error-body"}>
+        <div class="link-reader-hovercard__error-body">
           <Show when={!quiet()}>
             <div class="link-reader-hovercard__title">{t("linkReader.previewUnavailable")}</div>
           </Show>

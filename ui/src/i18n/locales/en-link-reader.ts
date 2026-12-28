@@ -70,10 +70,11 @@ const enLinkReader = {
     patchUnavailable:
       "This view doesn’t show a line-by-line comparison. Open the original to inspect this file.",
     unavailableTitle: "Couldn’t load this item",
-    retrySeconds: "Try again in {seconds} seconds.",
+    previewTimeout: "GitHub request timed out. Retry shortly.",
+    verifyLater: "GitHub limited account verification. Try again later.",
+    rateLimited: "GitHub rate limit reached. Try again later.",
     invalidReply: "GitHub sent an unusable reply. Try again later.",
     githubOffline: "Check the Gateway’s connection to GitHub and try again.",
-    retryLater: "Try again later.",
     reloadGitHub: "Reload the dashboard and try again.",
     gatewayGitHub: "Ask an admin to check the Gateway’s GitHub connection.",
     checkGitHub: "Check access for the GitHub identity used by OpenClaw.",

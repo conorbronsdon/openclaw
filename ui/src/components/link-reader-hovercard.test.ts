@@ -299,14 +299,14 @@ describe("openclaw-link-reader-hovercard-provider", () => {
     },
   ])("caches the failed preview with its identity and source link for $label", async (scenario) => {
     const { anchor, provider } = createLink(scenario.url, [scenario.reader]);
-    const message = "GitHub API rate limit reached. Retry after 40 minutes.";
+    const message = "GitHub request timed out. Retry shortly.";
     const request = connect(
       provider,
       vi.fn().mockRejectedValue(new GatewayRequestError({ code: "UNAVAILABLE", message })),
     );
     await hover(anchor);
     const status = scenario.branded ? "Preview not available" : message;
-    expect(card()?.textContent).toContain(scenario.branded ? "Try again later." : message);
+    expect(card()?.textContent).toContain(message);
     expect(card()?.textContent?.includes("Couldn’t load preview")).toBe(!scenario.branded);
     const source = card()?.querySelector(".link-reader-hovercard__error-source");
     expect(source?.textContent?.trim()).toBe(scenario.branded ? status : scenario.label);
@@ -321,7 +321,7 @@ describe("openclaw-link-reader-hovercard-provider", () => {
     await vi.advanceTimersByTimeAsync(120);
     expect(card()).toBeNull();
     await hover(anchor);
-    expect(card()?.textContent).toContain(status);
+    expect(card()?.textContent).toContain(message);
     expect(request).toHaveBeenCalledTimes(1);
     leave(anchor);
     await vi.advanceTimersByTimeAsync(30_000);
