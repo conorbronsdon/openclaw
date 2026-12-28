@@ -299,7 +299,7 @@ describe("openclaw-link-reader-hovercard-provider", () => {
     },
   ])("caches the failed preview with its identity and source link for $label", async (scenario) => {
     const { anchor, provider } = createLink(scenario.url, [scenario.reader]);
-    const message = "The server is busy. Please try again in a moment.";
+    const message = "GitHub API rate limit reached. Retry after 40 minutes.";
     const request = connect(
       provider,
       vi.fn().mockRejectedValue(new GatewayRequestError({ code: "UNAVAILABLE", message })),

@@ -12,6 +12,7 @@ import { takeGraphemes } from "../lib/graphemes.ts";
 import { formatRelativeTimestamp } from "../lib/reactive/format.ts";
 import { t } from "../lib/reactive/i18n.ts";
 import { formatGitHubItemReference, parseGitHubLinkTarget } from "./github-link-target.ts";
+import { linkReaderErrorMessage } from "./link-reader-error.ts";
 import { createPreviewRenderer } from "./link-reader-preview-root.tsx";
 import {
   linkReaderAuthorHref,
@@ -21,7 +22,8 @@ import {
 import { linkReaderTargetKey, type LinkReaderTarget } from "./link-reader-target.ts";
 import { createHovercardControlRef } from "./portaled-hovercard-focus.ts";
 import { BrandIcon, Icon } from "./solid/icon.tsx";
-export type LinkPreview = LinkReaderTarget & ControlUiLinkReaderPreview;
+type PreviewResult = ControlUiLinkReaderPreview & { refreshError?: () => string };
+export type LinkPreview = LinkReaderTarget & PreviewResult;
 
 function parsePreviewResponse(
   target: LinkReaderTarget,
@@ -126,7 +128,7 @@ export async function requestReaderPreview(
   signal: AbortSignal,
   isCurrent: () => boolean,
   cached?: CacheEntry,
-): Promise<ControlUiLinkReaderPreview> {
+): Promise<PreviewResult> {
   const { client, agentId, sessionKey } = scope;
   const method = target.reader.linkReader.previewMethod;
   if (!client || !method || !isCurrent()) {
@@ -147,7 +149,8 @@ export async function requestReaderPreview(
     if (signal.aborted || !cached?.preview) {
       throw error;
     }
-    return { ...cached.preview, stale: true };
+    const refreshError = githubNotice(target) ? () => linkReaderErrorMessage(error) : undefined;
+    return { ...cached.preview, stale: true, refreshError };
   }
   const header = cached?.enrichment ? cached.preview : undefined;
   return header
@@ -156,6 +159,7 @@ export async function requestReaderPreview(
         ...header,
         metadata: preview.metadata,
         stale: preview.stale,
+        refreshError: undefined,
         coAuthors: preview.coAuthors ?? header.coAuthors,
         coAuthorCount: preview.coAuthorCount ?? header.coAuthorCount,
       }
@@ -296,20 +300,19 @@ const githubHints = [
   [/^Could not reach GitHub\b/i, () => t("linkReader.githubOffline")],
   [/\bretry\b|please try again/i, () => t("linkReader.retryLater")],
 ] as const;
-
-function githubHint(message: string) {
+function githubHint(message = "", cached?: boolean) {
   const seconds = /Wait (\d+) seconds and retry\.$/.exec(message)?.[1];
   const hint = githubHints.find(([pattern]) => pattern.test(message))?.[1];
-  const fallback = message === t("linkReader.unavailable") ? message : undefined;
+  const stale = cached && message ? t("linkReader.refreshUnavailable") : undefined;
+  const fallback = message === t("linkReader.unavailable") ? message : stale;
   return seconds ? t("linkReader.retrySeconds", { seconds }) : (hint?.() ?? fallback);
 }
 
-function ErrorNotice(props: { message?: () => string; target: LinkReaderTarget }) {
-  const github = () => githubNotice(props.target);
-  const text = () => (github() ? githubHint(props.message?.() ?? "") : props.message?.());
+function ErrorNotice(props: { read?: () => string; quiet: boolean; cached?: boolean }) {
+  const text = () => (props.quiet ? githubHint(props.read?.(), props.cached) : props.read?.());
   return (
     <Show when={text()}>
-      <p class={github() ? compactHeader : "link-reader-hovercard__error"} role="status">
+      <p class={props.quiet ? compactHeader : "link-reader-hovercard__error"} role="status">
         {text()}
       </p>
     </Show>
@@ -336,7 +339,7 @@ const renderErrorContent = createPreviewRenderer<{
       <>
         <div class={quiet() ? compactHeader : "link-reader-hovercard__error-header"}>
           <span class="link-reader-hovercard__error-source" role={quiet() ? "status" : undefined}>
-            <Show when={quiet() || item()}>
+            <Show when={item()}>
               <BrandIcon name="github" />
             </Show>
             <span>{quiet() || sourceLabel()}</span>
@@ -352,7 +355,7 @@ const renderErrorContent = createPreviewRenderer<{
           <Show when={!quiet()}>
             <div class="link-reader-hovercard__title">{t("linkReader.previewUnavailable")}</div>
           </Show>
-          <ErrorNotice target={target()} message={props.value.message} />
+          <ErrorNotice quiet={!!quiet()} read={props.value.message} />
         </div>
       </>
     );
@@ -379,10 +382,6 @@ const renderPreviewContent = createPreviewRenderer<{
 }>(
   (props) => {
     const preview = () => props.value.preview;
-    const cachedLabel = () =>
-      props.value.error && githubNotice(preview())
-        ? t("linkReader.refreshUnavailable")
-        : t("linkReader.cachedPreview");
     const timestamp = () => preview().badge?.timestamp ?? preview().createdAt;
     const authorHref = () => linkReaderAuthorHref(preview().authorUrl, preview().href);
     const author = () => (
@@ -419,7 +418,7 @@ const renderPreviewContent = createPreviewRenderer<{
               </Show>
             }
           >
-            <span class="link-reader-hovercard__time">{cachedLabel()}</span>
+            <span class="link-reader-hovercard__time">{t("linkReader.cachedPreview")}</span>
           </Show>
         </div>
         <CardLink class="link-reader-hovercard__title" href={preview().href}>
@@ -450,7 +449,7 @@ const renderPreviewContent = createPreviewRenderer<{
             </For>
           </span>
         </div>
-        <ErrorNotice target={preview()} message={props.value.error} />
+        <ErrorNotice quiet={!!githubNotice(preview())} read={props.value.error} cached />
       </>
     );
   },
@@ -468,6 +467,7 @@ export function renderPreview(
   const cached = seeded || preview.stale === true;
   card.dataset.cached = String(cached);
   card.dataset.state = preview.badge?.tone ?? "neutral";
+  error ??= preview.refreshError;
   renderPreviewContent(card, { preview, seeded: cached, error }, afterCommit);
 }
 

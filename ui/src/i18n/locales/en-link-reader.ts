@@ -78,7 +78,7 @@ const enLinkReader = {
     checkGitHub: "Check access for the GitHub identity used by OpenClaw.",
     retryGitHub: "Try again or reconnect OpenClaw’s GitHub identity in Settings.",
     reconnectGitHub: "Reconnect OpenClaw’s GitHub identity in Settings.",
-    refreshUnavailable: "Cached details · Refresh unavailable",
+    refreshUnavailable: "Refresh unavailable",
     previewNotAvailable: "Preview not available",
     previewUnavailable: "Couldn’t load preview",
     previewPullRequest: "PR {reference}",

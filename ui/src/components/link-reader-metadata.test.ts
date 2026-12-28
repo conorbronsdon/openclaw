@@ -350,6 +350,7 @@ it("keeps reader facts visible when compact preview enrichment fails", async () 
   await vi.advanceTimersByTimeAsync(0);
   expect(badge()).toBe("Merged");
   expect(cached()).toBe("true");
+  expect(document.body.textContent).toContain("Try again or open the original.");
   await rehover(anchor);
   expect(badge()).toBe("Merged");
   expect(previews(request)).toHaveLength(1);

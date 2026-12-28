@@ -1,6 +1,10 @@
-.link-reader-hovercard {
+.link-reader-hovercard:not(:has(.link-reader-hovercard__error-source[role="status"])) {
   width: min(440px, calc(100vw - 24px));
   min-height: 112px;
+}
+
+.link-reader-hovercard {
+  max-width: calc(100vw - 24px);
   max-height: calc(100vh - 24px);
   overflow-y: auto;
   padding: 16px;
@@ -12,12 +16,6 @@
   transition:
     opacity var(--duration-normal) var(--ease-out),
     transform var(--duration-normal) var(--ease-out);
-}
-
-.link-reader-hovercard:has(.link-reader-hovercard__error-source[role="status"]) {
-  width: fit-content;
-  max-width: calc(100vw - 24px);
-  min-height: 0;
 }
 
 .link-reader-hovercard[data-side="bottom"] {
