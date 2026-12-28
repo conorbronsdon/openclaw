@@ -202,8 +202,8 @@ Link documents via `host.navigation.pageHref(...)` and a page calling `openPanel
 
 For `key = "pluginId/panelId"`, set `page` to
 `"panel:" + JSON.stringify([key, detail]).length + ":" + key` (62 ASCII characters maximum).
-Only that panel receives `openReference({sessionKey, detail})`. Check access and return
-`true` after opening. Incomplete or unhandled references expand.
+Only that panel receives `openReference({sessionKey, detail})`. Check access. Only synchronous
+`true` replaces expansion. Pending messages always expand.
 
 **Navigation.**
 

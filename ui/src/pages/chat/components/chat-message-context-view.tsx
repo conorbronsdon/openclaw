@@ -4,6 +4,8 @@ import { Icon } from "../../../components/solid/icon.tsx";
 import { registerChatMessageMetadataEnglish } from "../../../i18n/locales/en-chat-message-metadata.ts";
 import { useOptionalApplication } from "../../../lib/reactive/context.ts";
 import { registerEnglishCatalog, t } from "../../../lib/reactive/i18n.ts";
+import { isUiGlobalSessionKey } from "../../../lib/sessions/session-key.ts";
+import { isPendingSendMessage } from "../chat-thread-item-identity.ts";
 
 registerEnglishCatalog(registerChatMessageMetadataEnglish);
 
@@ -37,15 +39,21 @@ export function MessageWorkContext(props: {
   const attached = createMemo(() => visibleMessageContext(props.message, props.contextVisibility));
   const snapshot = () => attached()!.snapshot;
   function openReference(event: MouseEvent) {
+    const target = event.currentTarget;
     if (
-      event.currentTarget instanceof HTMLElement &&
-      event.currentTarget.closest("details")?.open
+      !(target instanceof HTMLElement) ||
+      target.closest("details")?.open ||
+      target.closest("[data-dashboard-dock]") ||
+      isPendingSendMessage(props.message)
     ) {
       return;
     }
     const { page, detail } = snapshot();
-    const sessionKey = props.sessionKey;
+    const { agentId, sessionKey } = props;
     if (!app || !sessionKey || !detail || !page.startsWith("panel:")) {
+      return;
+    }
+    if (isUiGlobalSessionKey(sessionKey) && (!agentId || target.closest("openclaw-home-session"))) {
       return;
     }
     const panel = app.plugins
@@ -55,8 +63,17 @@ export function MessageWorkContext(props: {
       return;
     }
     try {
-      if (panel.value.openReference?.({ sessionKey, agentId: props.agentId, detail })) {
+      const handled: unknown = panel.value.openReference?.({
+        sessionKey,
+        agentId,
+        detail,
+      });
+      if (handled === true) {
         event.preventDefault();
+      } else if (handled) {
+        void Promise.resolve(handled).catch((error) =>
+          app.plugins.reportError(panel.pluginId, error),
+        );
       }
     } catch (error) {
       app.plugins.reportError(panel.pluginId, error);
