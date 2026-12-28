@@ -86,7 +86,6 @@ const suite = createControlUiE2eSuite({
         ],
         agents: { ownership: "explicit" },
         config: proxyUrl ? { proxy: { proxyUrl } } : undefined,
-        entrypoint: queueActionPerf ? ["dist/index.js"] : undefined,
       });
       await instance.startGateway();
       return { baseUrl: `http://127.0.0.1:${instance.port}/`, close };

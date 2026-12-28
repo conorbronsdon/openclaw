@@ -128,7 +128,6 @@ type ChatQueueMoveResult = "moved" | "rejected" | "noop";
 
 export function resumeChatQueue(host: ChatHost): void {
   if (!setChatQueuePaused(host, false)) {
-    setChatError(host, chatOfflineQueueStorageError());
     return;
   }
   void flushChatQueueForEvent(host);

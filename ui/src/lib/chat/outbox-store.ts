@@ -16,6 +16,7 @@ import {
 } from "../sessions/session-key.ts";
 import type { ChatQueueItem } from "./chat-types.ts";
 import {
+  encodeStoredComposerSession,
   hasValidQueuedRoutingSessionKey,
   MAX_STORED_SESSIONS,
   normalizeStoredSession,
@@ -382,16 +383,25 @@ function holdComposerRecovery(
     rows.push(item);
     groups.set(owner, rows);
   }
+  const scope = parseStoredChatOutboxScope(sourceScopeKey) ?? undefined;
   for (const [owner, rows] of groups) {
-    store.recovery[`${id}:${JSON.stringify(owner ?? null)}`] = {
-      sourceVersion,
-      sourceScopeKey,
-      session: {
+    const retained = normalizeStoredSession(
+      {
         ...(owner === undefined
           ? draft
           : { updatedAt: session.updatedAt, draftRevision: session.draftRevision }),
         ...(rows.length ? { queue: rows } : {}),
       },
+      scope,
+    );
+    if (!retained || (retained.queue?.length ?? 0) !== rows.length) {
+      throw new Error("Invalid chat outbox record");
+    }
+    stripPrivateQueueRetirement(retained.queue, isIncognitoSessionKey(scope?.sessionKey));
+    store.recovery[`${id}:${JSON.stringify(owner ?? null)}`] = {
+      sourceVersion,
+      sourceScopeKey,
+      session: retained,
     };
   }
 }
@@ -431,6 +441,14 @@ function migrateComposerRow(
   }
 }
 
+function hasLegacyPausedQueue(session: unknown): boolean {
+  return (
+    isRecord(session) &&
+    Array.isArray(session.queue) &&
+    session.queue.some((item) => isRecord(item) && item.sendPaused === true)
+  );
+}
+
 export function readStoredOutboxStore(
   storage: Storage,
   target: ComposerStorageTarget,
@@ -447,6 +465,7 @@ export function readStoredOutboxStore(
         sessions: {},
         recovery: {},
       };
+  let legacyPause = false;
   if (raw) {
     if (
       store.version !== 4 ||
@@ -461,6 +480,7 @@ export function readStoredOutboxStore(
       if (!session) {
         throw new Error("Invalid chat outbox record");
       }
+      legacyPause ||= hasLegacyPausedQueue(value);
       stripPrivateQueueRetirement(
         session.queue,
         isIncognitoSessionKey(parseStoredChatOutboxScope(key)?.sessionKey),
@@ -473,6 +493,22 @@ export function readStoredOutboxStore(
       store.retiredFailureRuns = normalizeOutboxFailureRetirements(store.retiredFailureRuns);
     } else {
       delete store.retiredFailureRuns;
+    }
+    for (const [id, entry] of Object.entries(store.recovery)) {
+      legacyPause ||= hasLegacyPausedQueue(entry.session);
+      const scope = parseStoredChatOutboxScope(entry.sourceScopeKey) ?? undefined;
+      const session = normalizeStoredSession(entry.session, scope);
+      if (!session) {
+        throw new Error("Invalid chat outbox record");
+      }
+      stripPrivateQueueRetirement(session.queue, isIncognitoSessionKey(scope?.sessionKey));
+      store.recovery[id] = { ...entry, session };
+    }
+    if (legacyPause) {
+      const encoded = writeStoredOutboxStore(storage, target, store);
+      if (storage.getItem(target.key) !== encoded) {
+        throw new Error("Chat outbox write verification failed");
+      }
     }
   }
   if (target.recoveryScope) {
@@ -698,7 +734,7 @@ export function writeStoredOutboxStore(
     beforeCommit?: () => void;
     afterCommit?: () => void;
   } = {},
-): void {
+): string | null {
   if (target.unavailable) {
     throw new Error("Offline account recovery is unavailable");
   }
@@ -772,7 +808,7 @@ export function writeStoredOutboxStore(
     storage.removeItem(target.key);
     options.afterCommit?.();
     retireRemovedOutboxPayloads(storage, target, previous, null);
-    return;
+    return null;
   }
   if (pendingLegacyTransfers.has(store) && retained.length < entries.length) {
     throw new Error("Chat outbox migration exceeds retention; source retained");
@@ -785,7 +821,27 @@ export function writeStoredOutboxStore(
     ...(hasRetiredFailureRuns ? { retiredFailureRuns } : {}),
     ...(store.legacyReceipts ? { legacyReceipts: store.legacyReceipts } : {}),
   };
-  const payload = JSON.stringify(retainedStore);
+  const payload = JSON.stringify({
+    ...retainedStore,
+    sessions: Object.fromEntries(
+      retained.map(([key, session]) => [
+        key,
+        encodeStoredComposerSession(session, parseStoredChatOutboxScope(key) ?? undefined),
+      ]),
+    ),
+    recovery: Object.fromEntries(
+      Object.entries(store.recovery).map(([key, entry]) => [
+        key,
+        {
+          ...entry,
+          session: encodeStoredComposerSession(
+            entry.session,
+            parseStoredChatOutboxScope(entry.sourceScopeKey) ?? undefined,
+          ),
+        },
+      ]),
+    ),
+  });
   options.beforeCommit?.();
   storage.setItem(target.key, payload);
   options.afterCommit?.();
@@ -803,6 +859,7 @@ export function writeStoredOutboxStore(
   }
   pendingLegacyTransfers.delete(store);
   retireRemovedOutboxPayloads(storage, target, previous, retainedStore);
+  return payload;
 }
 
 export function applyStoredChatOutboxScope(

@@ -22,16 +22,22 @@ import {
 import { useMockCleanup } from "../../test-helpers/mock-cleanup.ts";
 import { createStorageMock } from "../../test-helpers/storage.ts";
 import { getChatAttachmentDataUrl as attachmentDataUrl } from "./attachment-payload-store.ts";
-import { makeChatHost } from "./chat-host.test-support.ts";
+import { makeChatHost, requestCalls, requireRecord } from "./chat-host.test-support.ts";
+import { idleChatHistory } from "./chat-outbox-recovery.test-support.ts";
+import {
+  resumeChatQueue,
+  resumeStoredChatOutboxes,
+  retryQueuedChatMessage,
+} from "./chat-send-actions.ts";
 import { installOutboxBrowserStorage } from "./outbox-browser.test-support.ts";
 import { prepareOutboxPayload } from "./outbox-payloads.ts";
 
 const gatewayUrl = "ws://synthetic-blob-recovery.test";
 const dataUrl = "data:text/plain;base64,Y29tcGxldGUgc291cmNlIGJ5dGVz";
 const target = storageTargetForGateway(gatewayUrl);
-function hostFor(recoveryScope = "principal-a") {
+function hostFor(recoveryScope = "principal-a", requestHandlers: Record<string, unknown> = {}) {
   const host = makeChatHost({
-    requestHandlers: {},
+    requestHandlers,
     settings: { gatewayUrl },
     sessionKey: "agent:main:review",
     agentsList: { defaultId: "main", mainKey: "main", scope: "per-sender" },
@@ -289,14 +295,51 @@ it("keeps source Blob bytes across quota migration and explicit transfer failure
   expect(cleanup).not.toHaveBeenCalled();
 });
 
-it.each(["failed-write", "failed-remove"])(
+it.each(["failed-write", "failed-remove", "paused-failed-write"] as const)(
   "keeps recovery inert and retains shared bytes across %s of the unscoped source",
   async (failure) => {
-    const host = hostFor();
+    const paused = failure === "paused-failed-write";
+    const host = hostFor(
+      "principal-a",
+      paused
+        ? {
+            "chat.history": idleChatHistory("agent:main:review"),
+            "chat.send": (params: unknown) => ({
+              status: "started",
+              runId: requireRecord(params, "chat.send params").idempotencyKey,
+            }),
+          }
+        : undefined,
+    );
     const foreign = hostFor("principal-b");
-    const item = await prepare(host, "partial-transfer");
+    const prepared = await prepare(host, "partial-transfer");
+    const item: ChatQueueItem = paused
+      ? { ...prepared, sendAttempts: 0, sendState: "waiting-idle", sendPaused: true }
+      : prepared;
     const unrelated = await prepare(host, "destination-only", host.sessionKey);
-    seed([item], "global", 4);
+    if (paused) {
+      expect(item.sendAttempts).toBe(0);
+      expect(item.sendRequestStartedAtMs).toBeUndefined();
+      writeStore(sessionStorage, target, {
+        version: 4,
+        gatewayOwner: gatewayUrl,
+        recovery: {},
+        sessions: {
+          [storedChatOutboxScopeKey({ sessionKey: "global", agentId: "main" })]: {
+            updatedAt: 10,
+            draftRevision: 42,
+            queue: [item],
+          },
+        },
+      });
+      expect(JSON.parse(sessionStorage.getItem(target.key)!).sessions).toMatchObject({
+        [storedChatOutboxScopeKey({ sessionKey: "global", agentId: "main" })]: {
+          queue: [{ id: "partial-transfer", sendState: "held", sendPaused: "waiting-idle" }],
+        },
+      });
+    } else {
+      seed([item], "global", 4);
+    }
     if (failure.endsWith("write")) {
       const store = readStore(sessionStorage, target);
       store.sessions[storedChatOutboxScopeKey({ sessionKey: "agent:main:other" })] = {
@@ -310,21 +353,20 @@ it.each(["failed-write", "failed-remove"])(
     const capture = () => destinationFor(host, scope);
     const set = sessionStorage.setItem.bind(sessionStorage);
     const remove = sessionStorage.removeItem.bind(sessionStorage);
-    const retirement =
-      failure === "failed-write"
-        ? vi.spyOn(sessionStorage, "setItem").mockImplementation((key, value) => {
-            const pending = JSON.parse(value) as { recovery: Record<string, unknown> };
-            if (key === target.key && !Object.keys(pending.recovery).length) {
-              throw new Error("source retirement blocked");
-            }
-            set(key, value);
-          })
-        : vi.spyOn(sessionStorage, "removeItem").mockImplementation((key) => {
-            if (key === target.key) {
-              throw new Error("source retirement blocked");
-            }
-            remove(key);
-          });
+    const retirement = failure.endsWith("write")
+      ? vi.spyOn(sessionStorage, "setItem").mockImplementation((key, value) => {
+          const pending = JSON.parse(value) as { recovery: Record<string, unknown> };
+          if (key === target.key && !Object.keys(pending.recovery).length) {
+            throw new Error("source retirement blocked");
+          }
+          set(key, value);
+        })
+      : vi.spyOn(sessionStorage, "removeItem").mockImplementation((key) => {
+          if (key === target.key) {
+            throw new Error("source retirement blocked");
+          }
+          remove(key);
+        });
     const cleanup = vi.spyOn(payloadStore, "removeOutboxPayloads");
     const ownedTarget = storageTargetForComposer(host);
     const destinationKey = storedChatOutboxScopeKey(scope);
@@ -364,6 +406,25 @@ it.each(["failed-write", "failed-remove"])(
     expect(restoreRecovery(host, entry, capture())).toBe("restored");
     expectEmptyRecovery(host);
     await expectBytes(host, item);
+    if (paused) {
+      await resumeStoredChatOutboxes(host);
+      expect(host.chatQueue).toMatchObject([
+        { id: "partial-transfer", sendAttempts: 0, sendState: "failed", sendPaused: true },
+      ]);
+      expect(requestCalls(host.request, "chat.send")).toEqual([]);
+      resumeChatQueue(host);
+      await resumeStoredChatOutboxes(host);
+      expect(host.chatQueue).toMatchObject([{ id: "partial-transfer", sendState: "failed" }]);
+      expect(host.chatQueue[0]?.sendPaused).toBeUndefined();
+      expect(requestCalls(host.request, "chat.send")).toEqual([]);
+      await expectBytes(host, item);
+      expect(cleanup).toHaveBeenCalledTimes(1);
+      await retryQueuedChatMessage(host, item.id, { source: "user" });
+      await resumeStoredChatOutboxes(host);
+      expect(requestCalls(host.request, "chat.send")).toEqual([
+        ["chat.send", expect.objectContaining({ message: "partial-transfer" }), expect.anything()],
+      ]);
+    }
     clearOutbox(host);
     await settleCleanup(cleanup);
     expect(cleanup).toHaveBeenLastCalledWith([item.attachmentPayload]);

@@ -152,12 +152,37 @@ function normalizeChatAttachment(entry: unknown): ChatAttachment | null {
   return restored;
 }
 
+function readStoredPauseState(value: unknown) {
+  switch (value) {
+    case "unset":
+    case "waiting-idle":
+    case "waiting-reconnect":
+    case "held":
+    case "failed":
+      return value;
+    default:
+      return undefined;
+  }
+}
+
 export function normalizeStoredQueueItem(
-  entry: unknown,
+  value: unknown,
   scope?: Pick<ChatQueueItem, "sessionKey" | "agentId">,
 ): ChatQueueItem | null {
-  if (!isRecord(entry)) {
+  if (!isRecord(value)) {
     return null;
+  }
+  let entry = value;
+  const pausedState =
+    entry.sendState === "held" ? readStoredPauseState(entry.sendPaused) : undefined;
+  if (pausedState !== undefined) {
+    entry = {
+      ...entry,
+      sendState: pausedState === "unset" ? undefined : pausedState,
+      sendPaused: true,
+    };
+  } else if (entry.sendPaused !== undefined && entry.sendPaused !== true) {
+    entry = { ...entry, sendState: "held", sendPaused: undefined };
   }
   const id = normalizeOptionalString(entry.id);
   const text = typeof entry.text === "string" ? entry.text : "";
@@ -419,6 +444,32 @@ export function normalizeStoredQueueItem(
     item.sendError = t("chat.queue.destinationMismatch");
   }
   return item;
+}
+
+export function encodeStoredComposerSession(
+  session: StoredComposerSession,
+  scope?: Pick<ChatQueueItem, "sessionKey" | "agentId">,
+) {
+  if (!session.queue?.some((item) => item.sendPaused === true)) {
+    return session;
+  }
+  return {
+    ...session,
+    queue: session.queue.map((item) => {
+      if (item.sendPaused !== true) {
+        return item;
+      }
+      const canonical = normalizeStoredQueueItem(item, scope);
+      if (!canonical) {
+        throw new Error("Invalid chat outbox record");
+      }
+      return {
+        ...canonical,
+        sendState: "held" as const,
+        sendPaused: canonical.sendState ?? "unset",
+      };
+    }),
+  };
 }
 
 export function normalizeStoredSession(
