@@ -190,31 +190,20 @@ Changing `messageId` also aborts the previous message action.
 or `"info"`, and `"action"` for user actions or `"background"` for unsolicited
 notices. Pass `signal` to dismiss on recovery.
 
-**Panels.** An optional `icon` takes a fixed host icon name such as
-`bookOpenText`, `barChart`, `activity`, or `terminal`; unknown names, URLs, raw SVG,
-and emoji fall back to `plug`. A
-[manifest SVG](/plugins/manifest/surfaces#controlui-reference) takes precedence.
+**Panels.** Use a built-in `icon` (such as `activity`) or the `plug` fallback.
+A [manifest SVG](/plugins/manifest/surfaces#controlui-reference) takes precedence.
 
 ```typescript
-host.ui.registerPanel({
-  id: "activity",
-  label: "Activity",
-  icon: "activity",
-  mount(container) {
-    // Mount the plugin's panel content.
-  },
-});
+host.ui.registerPanel({ id: "activity", label: "Activity", icon: "activity", mount });
 ```
 
-`host.ui.openPanel("editor", { sessionKey, agentId })` opens your registered panel
-beside that session (default: selected session). For document links, use
-`host.navigation.pageHref(...)` with a registered page that calls `openPanel`.
+`host.ui.openPanel("activity", { sessionKey, agentId })` opens your panel beside
+the specified or selected session. Link documents with `host.navigation.pageHref(...)`
+to a registered page that calls `openPanel`.
 
-To open an attached reference, set its context `page` to `plugin:<pluginId>/<panelId>`
-with your own registered panel key. Add `openReference({ sessionKey, detail })` to that
-panel. Validate the reference against your current data and permissions, open the
-panel and return `true` to handle the tap. Return `false` to expand the saved details
-instead. Only the matching panel receives the tap. A reference is not authorization.
+For context `page` set to `plugin:<pluginId>/<panelId>/` (including the final slash),
+only that panel's optional `openReference({ sessionKey, detail })` receives taps.
+Check permissions, open the item and return `true`; otherwise return `false` to expand.
 
 **Navigation.**
 

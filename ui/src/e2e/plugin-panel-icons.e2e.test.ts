@@ -247,24 +247,26 @@ suite.define(() => {
           "plugins.controlUi.list": catalog("references"),
           "plugins.controlUi.report": { ok: true },
         },
-        historyMessages: ["plugin:other/activity", "plugin:panel-fixture/activity"].map(
-          (owner, index) => ({
-            role: "user",
-            id: `answer-${index}`,
-            timestamp: 1_700_000_000_000 + index,
-            content: "Yes",
-            __openclaw: {
-              workContext: {
-                text: "Yes",
-                snapshot: {
-                  page: owner,
-                  title: owner,
-                  detail: { cardId: "saved" },
-                },
+        historyMessages: [
+          "plugin:other/activity/",
+          "plugin:panel-fixture/activity",
+          "plugin:panel-fixture/activity/",
+        ].map((owner, index) => ({
+          role: "user",
+          id: `answer-${index}`,
+          timestamp: 1_700_000_000_000 + index,
+          content: "Yes",
+          __openclaw: {
+            workContext: {
+              text: "Yes",
+              snapshot: {
+                page: owner,
+                title: owner,
+                detail: { cardId: "saved" },
               },
             },
-          }),
-        ),
+          },
+        })),
       });
       await page.route("**/plugins/control-ui/panel-fixture/**", (route) =>
         route.fulfill({
@@ -282,9 +284,10 @@ suite.define(() => {
       await labels.last().click();
       expect(await page.title()).toBe(`${sessionKey}:saved`);
       await labels.first().click();
+      await labels.nth(1).click();
       expect(
         await page.locator(".chat-context-attachment[open] > summary").allTextContents(),
-      ).toEqual(["plugin:other/activity"]);
+      ).toEqual(["plugin:other/activity/", "plugin:panel-fixture/activity"]);
     });
   });
   it("uses registered icon names for example plugins in the picker and tabs", async () => {

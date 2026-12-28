@@ -43,7 +43,7 @@ export function MessageWorkContext(props: {
     }
     const panel = app.plugins
       .registrations("panels")
-      .find((entry) => `plugin:${entry.key}` === page);
+      .find((entry) => `plugin:${entry.key}/` === page);
     if (panel && !panel.signal.aborted && panel.value.openReference?.({ sessionKey, detail })) {
       event.preventDefault();
     }
