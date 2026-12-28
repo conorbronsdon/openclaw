@@ -299,6 +299,21 @@ describe("resolveRequesterToolPolicies", () => {
     expect(after).toMatchObject({ toolPolicyScope: "turn", toolPolicyRestricted: true });
   });
 
+  it("limits a script without a scheduled policy to its owner's tools", () => {
+    const owner = { messageProvider: "webchat", senderId: "bob" };
+    const resolve = (scheduledOwnerSender?: typeof owner) =>
+      resolveRequesterToolPolicies({
+        config: {
+          session: { store: storePath },
+          tools: { toolsBySender: { "id:bob": { deny: ["exec"] } } },
+        },
+        sessionKey: requester,
+        scheduledOwnerSender,
+      }).senderPolicy;
+    expect(resolve(owner)).toEqual({ deny: ["exec"] });
+    expect(resolve()).toBeUndefined();
+  });
+
   it("classifies sender/channel restriction provenance", () => {
     const policy = { allow: ["read", "sessions_spawn"] };
     for (const source of ["sender", "conversation"] as const) {

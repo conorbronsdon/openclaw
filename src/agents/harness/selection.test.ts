@@ -1843,6 +1843,38 @@ describe("runAgentHarnessAttempt", () => {
     expect(attempt?.extraSystemPrompt).toContain("this sender is not allowed by policy");
   });
 
+  it("withholds saved app access from a run whose owner may not use native tools", async () => {
+    const runAttempt = vi.fn<AgentHarness["runAttempt"]>(async () => createAttemptResult("codex"));
+    registerHarness({
+      conversationToolPolicySupport: "exact",
+      supports: (ctx) =>
+        ctx.provider === "codex" ? { supported: true, priority: 100 } : { supported: false },
+      runAttempt,
+    });
+    const scheduledRuntimeAuthority = {
+      version: 1 as const,
+      runtimeId: "codex",
+      namespace: "codex.apps",
+      payload: {},
+    };
+    for (const senderId of ["limited", "unlimited"]) {
+      await runAgentHarnessAttempt({
+        ...createAttemptParams({ tools: { toolsBySender: { "id:limited": { deny: ["exec"] } } } }),
+        trigger: "cron",
+        scheduledRuntimeAuthority,
+        scheduledToolPolicy: {
+          version: 1,
+          mode: "trusted",
+          ownerSender: { messageProvider: "webchat", senderId },
+        },
+      });
+    }
+    expect(runAttempt.mock.calls.map(([attempt]) => attempt.scheduledRuntimeAuthority)).toEqual([
+      undefined,
+      scheduledRuntimeAuthority,
+    ]);
+  });
+
   it("passes partial conversation policy to harnesses that enforce it exactly", async () => {
     const runAttempt = vi.fn<AgentHarness["runAttempt"]>(async () => createAttemptResult("codex"));
     registerHarness({

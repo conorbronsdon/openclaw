@@ -15,6 +15,7 @@ import {
   resolvePluginHarnessDenyAllToolPolicyPrompt,
   type ResolvedPluginHarnessToolPolicies,
 } from "./execution-environment.js";
+import { toolPolicyRestrictsHarnessNativeTools } from "./native-tool-deny-policy.js";
 import { assertPluginHarnessConversationToolPolicySupport } from "./support.js";
 import type { AgentHarnessImplementation } from "./types.js";
 
@@ -65,6 +66,13 @@ export async function preparePluginHarnessParams<
   }
   const policyParams = {
     ...preparedParams,
+    ...(preparedParams.scheduledToolPolicy?.ownerSender &&
+    toolPolicyRestrictsHarnessNativeTools(
+      policies.senderPolicy,
+      new Set(policies.safeDeniedToolNames),
+    )
+      ? { scheduledRuntimeAuthority: undefined }
+      : {}),
     preparedWebSearchPolicy: policies.webSearchPolicy,
     pluginHarnessToolPolicySafeDeniedTools:
       policies.safeDeniedToolNames.length > 0 ? policies.safeDeniedToolNames : undefined,
