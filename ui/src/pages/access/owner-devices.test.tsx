@@ -119,6 +119,9 @@ it("protects the owner chain and confirms descendant tools before submitting the
   button(container, "Remove this device")!.click();
   flush();
   expect(container.textContent).toContain("Remove Old browser?");
+  expect(container.textContent).toContain(
+    "It’s signed out right away. Anything it already started keeps running. Conversations stay.",
+  );
   expect(mutate).not.toHaveBeenCalled();
   Object.assign(inventory, {
     revision: 6,
@@ -134,8 +137,28 @@ it("protects the owner chain and confirms descendant tools before submitting the
     peerKey: "old",
   });
   expect(params()).toEqual({});
-  expect(container.textContent).toContain("Old browser was removed.");
+  const done = container.querySelector('.access-page__messages [role="status"]')!;
+  expect(done.textContent).toBe(
+    "Old browser was removed. Anything it started keeps running under your account. Check what’s running",
+  );
+  expect(done.querySelector("a")!.href).toBe(
+    "https://docs.openclaw.ai/cli/id#after-you-remove-a-device",
+  );
 });
+
+it.each(["I lost a device", "I don’t recognize a device"])(
+  "says after the removal step that work goes on and where to stop it: %s",
+  async (problem) => {
+    const { container, open } = setup();
+    await open("Something wrong?");
+    await open(problem);
+    const steps = [...container.querySelectorAll(".access-step")];
+    const last = steps.at(-1)!;
+    expect(last.querySelector("h3")!.textContent).toBe("Stop what it started");
+    expect(last.textContent).toContain("Anything a removed device already started keeps running.");
+    expect(last.querySelector("a")!.textContent).toBe("Check what’s running");
+  },
+);
 
 it("does not display owner devices in member self-service", async () => {
   const { container } = setup(true);
@@ -175,7 +198,11 @@ it.each([false, true])(
     const steps = [...container.querySelectorAll(".access-step h3")].map(
       (step) => step.textContent,
     );
-    expect(steps).toEqual(["Stop the old kit", "Remove devices you don’t recognize"]);
+    expect(steps).toEqual([
+      "Stop the old kit",
+      "Remove devices you don’t recognize",
+      "Stop what it started",
+    ]);
     expect(button(container, "Get a new recovery kit")).toBeDefined();
     Object.assign(inventory.members[0]!, { hasKit: false });
     emit();

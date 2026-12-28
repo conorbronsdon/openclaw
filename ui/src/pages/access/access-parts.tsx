@@ -149,6 +149,19 @@ export function ChoiceText(props: {
   );
 }
 
+/** Work outlives the device that started it, so this says where to find and stop it. */
+export function CheckRunningLink() {
+  return (
+    <a
+      href="https://docs.openclaw.ai/cli/id#after-you-remove-a-device"
+      target="_blank"
+      rel="noreferrer"
+    >
+      {roleText("checkRunning")}
+    </a>
+  );
+}
+
 export function ConfirmAction(props: {
   page: AccessModel;
   id: string;
