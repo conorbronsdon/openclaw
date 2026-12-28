@@ -210,6 +210,12 @@ host.ui.registerPanel({
 beside that session (default: selected session). For document links, use
 `host.navigation.pageHref(...)` with a registered page that calls `openPanel`.
 
+To open an attached reference, set its context `page` to `plugin:<pluginId>/<panelId>`
+with your own registered panel key. Add `openReference({ sessionKey, detail })` to that
+panel. Validate the reference against your current data and permissions, open the
+panel and return `true` to handle the tap. Return `false` to expand the saved details
+instead. Only the matching panel receives the tap. A reference is not authorization.
+
 **Navigation.**
 
 - An item's `icon` takes a built-in icon name or an emoji. For your own artwork, omit it and declare a manifest navigation SVG.

@@ -2,6 +2,7 @@ import { createMemo, For, Show } from "solid-js";
 import { readMessageWorkContext } from "../../../../../src/chat/work-context.js";
 import { Icon } from "../../../components/solid/icon.tsx";
 import { registerChatMessageMetadataEnglish } from "../../../i18n/locales/en-chat-message-metadata.ts";
+import { useOptionalApplication } from "../../../lib/reactive/context.ts";
 import { registerEnglishCatalog, t } from "../../../lib/reactive/i18n.ts";
 
 registerEnglishCatalog(registerChatMessageMetadataEnglish);
@@ -28,14 +29,29 @@ export function visibleMessageContext(
 
 export function MessageWorkContext(props: {
   message: unknown;
+  sessionKey?: string;
   contextVisibility?: "references" | "hidden";
 }) {
+  const app = useOptionalApplication();
   const attached = createMemo(() => visibleMessageContext(props.message, props.contextVisibility));
   const snapshot = () => attached()!.snapshot;
+  function openReference(event: MouseEvent) {
+    const { page, detail } = snapshot();
+    const sessionKey = props.sessionKey;
+    if (!app || !sessionKey || !detail || !page.startsWith("plugin:")) {
+      return;
+    }
+    const panel = app.plugins
+      .registrations("panels")
+      .find((entry) => `plugin:${entry.key}` === page);
+    if (panel && !panel.signal.aborted && panel.value.openReference?.({ sessionKey, detail })) {
+      event.preventDefault();
+    }
+  }
   return (
     <Show when={attached()}>
       <details class="chat-context-attachment">
-        <summary class="chat-context-attachment__summary">
+        <summary class="chat-context-attachment__summary" onClick={openReference}>
           <span aria-hidden="true">
             <Icon name="layers" />
           </span>

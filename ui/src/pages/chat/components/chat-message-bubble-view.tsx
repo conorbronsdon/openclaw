@@ -232,6 +232,7 @@ export function GroupedMessage(props: {
                   </Show>
                   <MessageWorkContext
                     message={state().message}
+                    sessionKey={props.options.sessionKey}
                     contextVisibility={props.options.contextVisibility}
                   />
                 </>
