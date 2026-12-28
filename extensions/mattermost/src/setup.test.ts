@@ -1,11 +1,12 @@
 import {
-  createSetupWizardAdapter,
+  createPluginSetupWizardAdapter,
   createQueuedWizardPrompter,
   runSetupWizardConfigure,
 } from "openclaw/plugin-sdk/plugin-test-runtime";
 import { DEFAULT_ACCOUNT_ID } from "openclaw/plugin-sdk/setup";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawConfig } from "../runtime-api.js";
+import { mattermostSetupPlugin } from "./channel.setup.js";
 import { inspectMattermostAccount, isMattermostConfigured } from "./mattermost/accounts.js";
 import { mattermostSetupContract } from "./setup-core.js";
 import { mattermostSetupWizard } from "./setup-surface.js";
@@ -107,15 +108,7 @@ describe("mattermost setup", () => {
       value?.startsWith("http") ? value : undefined,
     );
     const queued = createQueuedWizardPrompter({ textValues: ["bot-token", baseUrl] });
-    const adapter = createSetupWizardAdapter({
-      plugin: {
-        id: "mattermost",
-        meta: { label: "Mattermost" },
-        config: { listAccountIds: () => [DEFAULT_ACCOUNT_ID] },
-        setupContract: mattermostSetupContract,
-      } as never,
-      wizard: mattermostSetupWizard,
-    });
+    const adapter = createPluginSetupWizardAdapter(mattermostSetupPlugin);
     const result = await runSetupWizardConfigure({
       configure: adapter.configure,
       cfg: config(),
