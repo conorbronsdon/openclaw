@@ -9,11 +9,18 @@ export function isPendingSendMessage(message: unknown): boolean {
   return asRecord(asRecord(message)?.["__openclaw"])?.kind === "pending-send";
 }
 
+export function isPendingInputMessage(
+  message: unknown,
+  id = readChatThreadMessageIdentity(message)?.id,
+): boolean {
+  return (
+    isPendingSendMessage(message) || Boolean(id?.startsWith(CHAT_PENDING_INPUT_MESSAGE_PREFIX))
+  );
+}
+
 export function persistedMessageEntryId(message: unknown): string | null {
   const id = readChatThreadMessageIdentity(message)?.id;
-  return isPendingSendMessage(message) || id?.startsWith(CHAT_PENDING_INPUT_MESSAGE_PREFIX)
-    ? null
-    : (id ?? null);
+  return isPendingInputMessage(message, id) ? null : (id ?? null);
 }
 
 export function transcriptMessageSourceKey(message: unknown): string | null {

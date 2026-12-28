@@ -5,7 +5,7 @@ import { registerChatMessageMetadataEnglish } from "../../../i18n/locales/en-cha
 import { useOptionalApplication } from "../../../lib/reactive/context.ts";
 import { registerEnglishCatalog, t } from "../../../lib/reactive/i18n.ts";
 import { isUiGlobalSessionKey } from "../../../lib/sessions/session-key.ts";
-import { isPendingSendMessage } from "../chat-thread-item-identity.ts";
+import { isPendingInputMessage } from "../chat-thread-item-identity.ts";
 
 registerEnglishCatalog(registerChatMessageMetadataEnglish);
 
@@ -44,7 +44,7 @@ export function MessageWorkContext(props: {
       !(target instanceof HTMLElement) ||
       target.closest("details")?.open ||
       target.closest("[data-dashboard-dock]") ||
-      isPendingSendMessage(props.message)
+      isPendingInputMessage(props.message)
     ) {
       return;
     }
