@@ -56,7 +56,7 @@ Removing someone signs out their devices right away and stops what they're runni
 
 ## Remove a device
 
-Choose the device, then **Remove this device**. It's signed out right away and can't start, stop or approve anything. What it already started keeps running under that person's account: [check it and stop what you don't trust](/cli/id#after-you-remove-a-device). Conversations stay. Devices it approved are removed too, and the page names them first.
+Choose the device, then **Remove this device**. It's signed out right away and can't start, stop or approve anything. What it already started isn't stopped and runs under that person's account: [check it and stop what you don't trust](/cli/id#after-you-remove-a-device). If your claw ran tools on that computer, work that's using it may fail. Conversations stay. Devices it approved are removed too, and the page names them first.
 
 You can't remove:
 

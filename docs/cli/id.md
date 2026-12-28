@@ -117,7 +117,8 @@ works. Open **Remote access → Something wrong?** for the steps, or:
 
 On a v2 claw, a removed device can no longer connect, send, approve or stop anything. Work it
 already started continues under the person's account until it ends, someone stops it, or that
-person is removed. The same applies when a device expires or a kit replaces its keys.
+person is removed. The same applies when a device expires or a kit replaces its keys. If the claw
+ran tools on the removed computer, work that's using it may fail.
 
 If you don't trust what the device started, check these from another device:
 

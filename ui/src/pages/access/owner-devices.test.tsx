@@ -112,15 +112,19 @@ it("protects the owner chain and confirms descendant tools before submitting the
   }
   await open("Office Mac");
   expect(button(container, "Remove this device")).toBeDefined();
-  expect(container.textContent).toContain("Your claw can’t run anything new on Office Mac.");
+  expect(container.textContent).toContain(
+    "Your claw can’t run anything new on Office Mac. Work that’s using it now may fail.",
+  );
   await open("Old browser");
   expect(container.textContent).toContain("This also removes devices it approved: Office Mac.");
-  expect(container.textContent).toContain("Your claw can’t run anything new on Office Mac.");
+  expect(container.textContent).toContain(
+    "Your claw can’t run anything new on Office Mac. Work that’s using it now may fail.",
+  );
   button(container, "Remove this device")!.click();
   flush();
   expect(container.textContent).toContain("Remove Old browser?");
   expect(container.textContent).toContain(
-    "It’s signed out right away. Anything it already started keeps running. Conversations stay.",
+    "It’s signed out right away. What it already started isn’t stopped. Conversations stay.",
   );
   expect(mutate).not.toHaveBeenCalled();
   Object.assign(inventory, {
@@ -139,7 +143,7 @@ it("protects the owner chain and confirms descendant tools before submitting the
   expect(params()).toEqual({});
   const done = container.querySelector('.access-page__messages [role="status"]')!;
   expect(done.textContent).toBe(
-    "Old browser was removed. Anything it started keeps running under your account. Check what’s running",
+    "Old browser was removed. What it started isn’t stopped and runs under your account. Check what’s running",
   );
   expect(done.querySelector("a")!.href).toBe(
     "https://docs.openclaw.ai/cli/id#after-you-remove-a-device",
@@ -155,7 +159,7 @@ it.each(["I lost a device", "I don’t recognize a device"])(
     const steps = [...container.querySelectorAll(".access-step")];
     const last = steps.at(-1)!;
     expect(last.querySelector("h3")!.textContent).toBe("Stop what it started");
-    expect(last.textContent).toContain("Anything a removed device already started keeps running.");
+    expect(last.textContent).toContain("Removing a device doesn’t stop what it already started.");
     expect(last.querySelector("a")!.textContent).toBe("Check what’s running");
   },
 );
