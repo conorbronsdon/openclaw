@@ -126,8 +126,9 @@ export function reconcileChatOutboxProjection(
 }
 
 export function projectChatOutboxItem(item: ChatQueueItem, local: ChatQueueItem): ChatQueueItem {
-  const projected: ChatQueueItem = { ...item };
+  let projected: ChatQueueItem | undefined;
   if (local.attachments) {
+    projected = { ...item };
     const presented = new Map(local.attachments.map((attachment) => [attachment.id, attachment]));
     projected.attachments = (item.attachments ?? local.attachments).map((attachment) =>
       Object.assign({}, attachment, presented.get(attachment.id)),
@@ -138,10 +139,10 @@ export function projectChatOutboxItem(item: ChatQueueItem, local: ChatQueueItem)
       typeof local[key] === "number" &&
       (key !== "sendRequestStartedAtMs" || (item.sendAttempts ?? 0) === (local.sendAttempts ?? 0))
     ) {
-      projected[key] = local[key];
+      (projected ??= { ...item })[key] = local[key];
     }
   }
-  return projected;
+  return projected ?? item;
 }
 
 export function isActiveLocal(

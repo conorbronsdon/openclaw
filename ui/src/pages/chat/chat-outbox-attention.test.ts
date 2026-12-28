@@ -184,6 +184,24 @@ it.each([
         ).toEqual(ids.map((id) => ({ id, sendPaused: id === liveId ? undefined : sendPaused })));
         expect(published).toHaveBeenCalledTimes(batchPublications);
         expect(projectedReads).toHaveBeenCalledTimes(stored ? 2 : 1);
+        const settledRows = host.chatQueue;
+        const repeated = owner.snapshot(host, scope);
+        const changedIdentities = repeated.filter(
+          (row, index) => row !== settledRows[index],
+        ).length;
+        console.info(
+          "OUTBOX_ROW_IDENTITY",
+          JSON.stringify({
+            count,
+            stored,
+            inFlight,
+            paused: sendPaused === true,
+            observedRows: repeated.length,
+            changedIdentities,
+          }),
+        );
+        expect(repeated).toHaveLength(settledRows.length);
+        expect(changedIdentities, "fresh snapshot must retain unchanged row identities").toBe(0);
       }
       published.mockClear();
       expect(setChatQueuePaused(host, true)).toBe(true);
