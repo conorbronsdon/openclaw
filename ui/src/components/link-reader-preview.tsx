@@ -284,6 +284,7 @@ export function renderLoading(card: HTMLDivElement, afterCommit: () => void): vo
   renderLoadingContent(card, undefined, afterCommit);
 }
 
+const compactHeader = "link-reader-hovercard__header";
 const githubNotice = (target: LinkReaderTarget) =>
   target.reader.pluginId === "github" ? t("linkReader.previewNotAvailable") : "";
 const githubHints = [
@@ -292,7 +293,8 @@ const githubHints = [
   [/reconnect the (?:agent's )?github identity/i, () => t("linkReader.reconnectGitHub")],
   [/gateway\.controlUi\.github\.token/, () => t("linkReader.gatewayGitHub")],
   [/^GitHub access denied/, () => t("linkReader.checkGitHub")],
-  [/\bretry\b/i, () => t("linkReader.retryLater")],
+  [/check GitHub availability/i, () => t("linkReader.githubOffline")],
+  [/\bretry\b|please try again/i, () => t("linkReader.retryLater")],
 ] as const;
 
 function githubHint(message: string) {
@@ -304,11 +306,10 @@ function githubHint(message: string) {
 
 function ErrorNotice(props: { message?: () => string; target: LinkReaderTarget }) {
   const github = () => githubNotice(props.target);
-  const style = () => (github() ? "link-reader-hovercard__header" : "link-reader-hovercard__error");
   const text = () => (github() ? githubHint(props.message?.() ?? "") : props.message?.());
   return (
     <Show when={text()}>
-      <p class={style()} role="status">
+      <p class={github() ? compactHeader : "link-reader-hovercard__error"} role="status">
         {text()}
       </p>
     </Show>
@@ -322,7 +323,6 @@ const renderErrorContent = createPreviewRenderer<{
   (props) => {
     const target = () => props.value.target;
     const quiet = () => githubNotice(target());
-    const header = "link-reader-hovercard__header";
     const item = () => parseGitHubLinkTarget(target().href);
     const sourceLabel = () => {
       const current = item();
@@ -334,7 +334,7 @@ const renderErrorContent = createPreviewRenderer<{
     };
     return (
       <>
-        <div class={quiet() ? header : "link-reader-hovercard__error-header"}>
+        <div class={quiet() ? compactHeader : "link-reader-hovercard__error-header"}>
           <span class="link-reader-hovercard__error-source" role={quiet() ? "status" : undefined}>
             <Show when={quiet() || item()}>
               <BrandIcon name="github" />
