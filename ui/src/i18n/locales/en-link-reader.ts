@@ -71,6 +71,7 @@ const enLinkReader = {
       "This view doesn’t show a line-by-line comparison. Open the original to inspect this file.",
     unavailableTitle: "Couldn’t load this item",
     retrySeconds: "Try again in {seconds} seconds.",
+    invalidReply: "GitHub sent an unusable reply. Try again later.",
     githubOffline: "Check the Gateway’s connection to GitHub and try again.",
     retryLater: "Try again later.",
     reloadGitHub: "Reload the dashboard and try again.",
