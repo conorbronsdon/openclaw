@@ -38,12 +38,10 @@ export function MessageWorkContext(props: {
   const app = useOptionalApplication();
   const attached = createMemo(() => visibleMessageContext(props.message, props.contextVisibility));
   const snapshot = () => attached()!.snapshot;
-  function openReference(event: MouseEvent) {
+  function openReference(event: MouseEvent & { currentTarget: HTMLElement }) {
     const target = event.currentTarget;
     if (
-      !(target instanceof HTMLElement) ||
-      target.closest("details")?.open ||
-      target.closest("[data-dashboard-dock]") ||
+      target.closest("details[open], [data-dashboard-dock]") ||
       isPendingInputMessage(props.message)
     ) {
       return;
