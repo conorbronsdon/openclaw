@@ -9,7 +9,7 @@ import { createSandboxTestContext } from "./src/agents/sandbox/test-fixtures.ts"
 assert.equal(process.platform, "win32");
 try {
   for (const workspaceAccess of ["none", "rw", "ro"]) {
-    const workspaceDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "skill-proof-")));
+    const workspaceDir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "skill-proof-")));
     const skillsWorkspaceDir = path.join(workspaceDir, "materialized");
     fs.mkdirSync(path.join(workspaceDir, ".agents"));
     const sandbox = createSandboxTestContext({

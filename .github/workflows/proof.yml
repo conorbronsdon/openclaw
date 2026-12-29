@@ -1,7 +1,7 @@
 name: Windows skill mount verification
 on:
   push:
-    branches: [proof/skill-mount-windows]
+    branches: [proof/skill-mount-windows-paths]
 permissions:
   contents: read
 jobs:
