@@ -1,0 +1,22 @@
+#!/usr/bin/python3
+# Stand-in user manager: one loaded, running openclaw-gateway.service. Private namespace only.
+import sys, json, os
+a=[x for x in sys.argv[1:] if not x.startswith('--')]
+log=open('/opt/oc/live/shim.log','a'); log.write('busctl '+' '.join(sys.argv[1:])+'\n')
+S=json.load(open('/opt/oc/live/state.json'))
+js='--json=short' in sys.argv
+def out(*p):
+    for t,d in p: print(json.dumps({'type':t,'data':d}) if js else f'{t} {json.dumps(d)}')
+U={'FragmentPath':('s',S['unit']),'DropInPaths':('as',[]),'NeedDaemonReload':('b',False),'LoadState':('s','loaded'),
+'UnitFileState':('s','enabled'),'ActiveState':('s','active'),'CanStart':('b',True),'RefuseManualStart':('b',False),'Id':('s','openclaw-gateway.service'),
+'ExecStart':('a(sasbttttuii)',[[S['argv'][0],S['argv'],False,0,0,0,0,S['pid'],0,0]]),'WorkingDirectory':('s',''),
+'Environment':('as',[]),'EnvironmentFiles':('a(sb)',[]),'UnsetEnvironment':('as',[]),'Version':('s','255'),'User':('s','')}
+if '--system' in sys.argv: sys.stderr.write('Call failed: Unit openclaw-gateway.service not found.\n'); sys.exit(1)
+if a[0]=='get-property':
+    miss=[n for n in a[4:] if n not in U]
+    if miss: log.write('MISSING '+' '.join(miss)+'\n'); sys.stderr.write('unknown property\n'); sys.exit(1)
+    out(*[U[n] for n in a[4:]])
+elif a[0]=='call' and a[4] in('LoadUnit','GetUnit') and a[6]=='openclaw-gateway.service': out(('o',['/org/freedesktop/systemd1/unit/gw']))
+elif a[0]=='call' and a[4]=='GetUnitFileState' and a[6]=='openclaw-gateway.service': out(('s',['enabled']))
+elif a[0]=='call' and a[4] in('LoadUnit','GetUnit','GetUnitFileState'): sys.stderr.write(f'Call failed: Unit {a[6]} not found.\n'); sys.exit(1)
+else: log.write('UNHANDLED\n'); sys.exit(1)

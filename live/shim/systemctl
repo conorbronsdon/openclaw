@@ -1,0 +1,11 @@
+#!/usr/bin/python3
+import sys, json
+open('/opt/oc/live/shim.log','a').write('systemctl '+' '.join(sys.argv[1:])+'\n')
+S=json.load(open('/opt/oc/live/state.json')); a=[x for x in sys.argv[1:] if not x.startswith('--')]
+if '--system' in sys.argv or '--user' not in sys.argv: sys.stderr.write('Unit openclaw-gateway.service could not be found.\n'); sys.exit(4)
+if not a or a[0]=='status': print('State: running')
+elif a[0]=='is-enabled': print('enabled')
+elif a[0]=='is-active': print('active')
+elif a[0]=='show': print(f"Id=openclaw-gateway.service\nLoadState=loaded\nUnitFileState=enabled\nRefuseManualStart=no\nCanStart=yes\nActiveState=active\nSubState=running\nResult=success\nNRestarts=0\nMainPID={S['pid']}\nExecMainStatus=0\nExecMainCode=0\nKillMode=control-group")
+elif a[0]=='list-units': print('openclaw-gateway.service loaded active running OpenClaw Gateway')
+else: sys.stderr.write('refused\n'); sys.exit(1)
