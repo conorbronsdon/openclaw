@@ -12,7 +12,7 @@ with tempfile.TemporaryDirectory() as home:
     env = dict(HOME=home, PATH=os.environ["PATH"], LANG="C.UTF-8", NO_COLOR="1")
     state = Path(home) / ".openclaw"
     state.mkdir(mode=0o700)
-    config = {"agents": {"list": [{"id": "main", "default": True}, {"id": "ops"}]}}
+    config = {"agents": {"entries": {"main": {"default": True}, "ops": {}}}}
     (state / "openclaw.json").write_text(json.dumps(config))
     for name in ("客服", "---", "ops 中文", " OPS "):
         for as_json in (False, True):

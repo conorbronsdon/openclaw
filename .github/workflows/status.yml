@@ -1,7 +1,7 @@
 name: Status usage CLI proof
 on:
   push:
-    branches: [proof/status-235679]
+    branches: [proof/status-235679-config]
 permissions:
   contents: read
 jobs:
