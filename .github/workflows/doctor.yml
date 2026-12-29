@@ -1,7 +1,7 @@
 name: Doctor recovery proof
 on:
   push:
-    branches: [proof/doctor-235257]
+    branches: [proof/doctor-235257-debug]
 permissions:
   contents: read
 env:
@@ -33,45 +33,21 @@ jobs:
           git log -1 --oneline
           npm install --global pnpm@12.15.0
           pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only
-      - name: Regression against base
-        working-directory: repo
-        run: |
-          for f in src/commands/doctor-workspace-status.ts src/flows/doctor-health-contributions-final.ts; do
-            mkdir -p "../base/$(dirname "$f")" "../fixed/$(dirname "$f")"
-            git show "$BASE_SHA:$f" > "../base/$f"
-            cp "$f" "../fixed/$f"
-            cp "../base/$f" "$f"
-          done
-          trap 'git restore --source=HEAD -- src/commands/doctor-workspace-status.ts src/flows/doctor-health-contributions-final.ts' EXIT
-          if pnpm test src/commands/doctor-workspace-status.plugin-version-drift.test.ts --maxWorkers=1 > ../red.log 2>&1; then exit 1; fi
-          tail -45 ../red.log
-          grep -F 'scopes restart and retry hints' ../red.log
-      - name: Focused tests
-        if: always()
-        working-directory: repo
-        run: |
-          git diff --exit-code -- src
-          pnpm test src/commands/doctor-workspace-status.plugin-version-drift.test.ts src/commands/doctor-workspace-status.test.ts src/flows/doctor-health-contributions.test.ts --maxWorkers=1
       - name: CLI with loopback Gateway and service-manager fixtures
         if: always()
         run: |
           mkdir -p acct/run node/bin
           ln -s "$(command -v node)" node/bin/node
+          mkdir -p base/src/commands base/src/flows fixed/src/commands fixed/src/flows
+          for f in src/commands/doctor-workspace-status.ts src/flows/doctor-health-contributions-final.ts; do git -C repo show "$BASE_SHA:$f" > "base/$f"; cp "repo/$f" "fixed/$f"; done
           sed -i "s|/opt/oc|$PWD|g" live/shim/* live/seed.mts live/doctor.sh
           chmod +x live/shim/*
           trap 'git -C repo restore --source=HEAD -- src/commands/doctor-workspace-status.ts src/flows/doctor-health-contributions-final.ts' EXIT
           env -i PATH=/usr/bin:/bin H="$PWD/acct" U="$(id -un)" XDG_RUNTIME_DIR="$PWD/acct/run" timeout 15m bash live/doctor.sh
           git -C repo diff --exit-code -- src
-      - name: CI build
+      - name: Show what the fixtures were asked
         if: always()
-        working-directory: repo
-        env:
-          NODE_OPTIONS: --max-old-space-size=8192
         run: |
-          git diff --exit-code -- src
-          pnpm build:ci-artifacts
-          git diff --exit-code -- src
-      - name: Core types
-        if: always()
-        working-directory: repo
-        run: node scripts/run-tsgo.mjs -p tsconfig.core.json --incremental --tsBuildInfoFile .artifacts/tsgo-cache/core.tsbuildinfo
+          sort live/shim.log | uniq -c | sort -rn | head -60
+          tail -40 live/gw.log
+          head -c 3000 live/*.err || true
