@@ -26,7 +26,15 @@ with tempfile.TemporaryDirectory() as home:
             print("exit:", p.returncode)
             refusal = sha.startswith("b38cc185") and name != " OPS "
             if refusal:
-                ok = p.returncode == 1 and not p.stdout and "openclaw agents list" in p.stderr
+                hint = "Invalid --agent id. Run openclaw agents list"
+                ok = p.returncode == 1 and hint in p.stderr
+                if as_json:
+                    error = json.loads(p.stdout)
+                    ok = (ok and error.get("ok") is False and "usage" not in error
+                          and error["error"]["type"] == "cli_error"
+                          and hint in error["error"]["message"])
+                else:
+                    ok = ok and not p.stdout
             else:
                 ok = p.returncode == 0 and ("usage" in json.loads(p.stdout) if as_json else "Usage" in p.stdout)
             print("RESULT", repr(name), as_json, p.returncode, len(p.stdout), repr(p.stderr[:200]), ok)
