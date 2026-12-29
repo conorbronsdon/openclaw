@@ -1,0 +1,41 @@
+name: Windows skill mount verification
+on:
+  push:
+    branches: [proof/skill-mount-windows]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: a182ce71185d1ed20680192d1902684784eb070e
+          path: cli
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - name: Install locked dependencies
+        id: install
+        working-directory: cli
+        run: |
+          git rev-parse HEAD
+          npm install --global pnpm@12.15.0
+          pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only
+      - name: Run the native Windows test target
+        working-directory: cli
+        run: node scripts/test-projects.mts src/agents/sandbox/fs-paths.test.ts
+      - name: Exercise production discovery worker using synthetic directories
+        if: always() && steps.install.outcome == 'success'
+        working-directory: cli
+        run: |
+          Copy-Item ../probe.mjs ./probe.mjs
+          node --import ./scripts/tsx.mjs probe.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git diff --exit-code -- src
