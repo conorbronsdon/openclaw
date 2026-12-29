@@ -52,11 +52,11 @@ jobs:
         run: |
           mkdir -p acct/run node/bin
           ln -s "$(command -v node)" node/bin/node
-          sed -i "s|/opt/oc|$PWD|g" live/shim/* live/seed.mts live/built.sh
+          sed -i "s|/opt/oc|$PWD|g" live/shim/* live/seed.mts live/diag.mts live/built.sh
           chmod +x live/shim/*
           env -i PATH=/usr/bin:/bin H="$PWD/acct" U="$(id -un)" XDG_RUNTIME_DIR="$PWD/acct/run" HINT="$HINT" timeout 15m bash live/built.sh
       - name: Diagnostics
         if: always()
         run: |
           sort live/shim.log | uniq -c | sort -rn | cut -c1-300 | head -40 || true
-          tail -30 live/gw.log | cut -c1-300 || true
+          grep -nE 'plugin|update-run|reload|install' live/gw.log | cut -c1-400 | head -60 || true
