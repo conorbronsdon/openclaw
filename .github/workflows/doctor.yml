@@ -1,77 +1,62 @@
-name: Doctor recovery proof
+name: Doctor recovery proof (built CLI)
 on:
   push:
-    branches: [proof/doctor-235257]
+    branches: [proof/doctor-235257-built]
 permissions:
   contents: read
-env:
-  HEAD_SHA: 78d9f6aaa6b905af97edc0db08486c125917bf39
-  BASE_SHA: 74ca8fe3a5a66b06a94ac1480b7f60bf0554e190
-  OPENCLAW_VITEST_RUNTIME: node
 jobs:
   proof:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - side: base
+            revision: 74ca8fe3a5a66b06a94ac1480b7f60bf0554e190
+            hint: openclaw gateway restart
+          - side: head
+            revision: 78d9f6aaa6b905af97edc0db08486c125917bf39
+            hint: openclaw --profile default gateway restart
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ env.HEAD_SHA }}
+          ref: ${{ matrix.revision }}
           path: repo
-          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24.24.0
           package-manager-cache: false
-      - name: Install frozen dependencies
+      - name: Install locked dependencies
         working-directory: repo
         run: |
-          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          git log -1 --oneline
+          git rev-parse HEAD
           npm install --global pnpm@12.15.0
           pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only
-      - name: Regression against base
+      - name: Build CLI
         working-directory: repo
+        env:
+          OPENCLAW_RUN_NODE_SKIP_DTS_BUILD: "1"
+          NODE_OPTIONS: --max-old-space-size=8192
         run: |
-          for f in src/commands/doctor-workspace-status.ts src/flows/doctor-health-contributions-final.ts; do
-            mkdir -p "../base/$(dirname "$f")" "../fixed/$(dirname "$f")"
-            git show "$BASE_SHA:$f" > "../base/$f"
-            cp "$f" "../fixed/$f"
-            cp "../base/$f" "$f"
-          done
-          trap 'git restore --source=HEAD -- src/commands/doctor-workspace-status.ts src/flows/doctor-health-contributions-final.ts' EXIT
-          if pnpm test src/commands/doctor-workspace-status.plugin-version-drift.test.ts --maxWorkers=1 > ../red.log 2>&1; then exit 1; fi
-          tail -45 ../red.log
-          grep -F 'scopes restart and retry hints' ../red.log
-      - name: Focused tests
-        if: always()
-        working-directory: repo
-        run: |
+          node scripts/prepare-protocol-validators.mjs
+          node --import ./scripts/tsx.mjs scripts/tsdown-build.mts --filter openclaw-packages --filter openclaw-unified
           git diff --exit-code -- src
-          pnpm test src/commands/doctor-workspace-status.plugin-version-drift.test.ts src/commands/doctor-workspace-status.test.ts src/flows/doctor-health-contributions.test.ts --maxWorkers=1
-      - name: CLI with loopback Gateway and service-manager fixtures
-        if: always()
+      - name: Doctor against a loopback Gateway with service-manager fixtures
+        env:
+          HINT: ${{ matrix.hint }}
         run: |
           mkdir -p acct/run node/bin
           ln -s "$(command -v node)" node/bin/node
-          sed -i "s|/opt/oc|$PWD|g" live/shim/* live/seed.mts live/doctor.sh
+          sed -i "s|/opt/oc|$PWD|g" live/shim/* live/seed.mts live/built.sh
           chmod +x live/shim/*
-          trap 'git -C repo restore --source=HEAD -- src/commands/doctor-workspace-status.ts src/flows/doctor-health-contributions-final.ts' EXIT
-          env -i PATH=/usr/bin:/bin H="$PWD/acct" U="$(id -un)" XDG_RUNTIME_DIR="$PWD/acct/run" timeout 15m bash live/doctor.sh
-          git -C repo diff --exit-code -- src
-      - name: CI build
+          env -i PATH=/usr/bin:/bin H="$PWD/acct" U="$(id -un)" XDG_RUNTIME_DIR="$PWD/acct/run" HINT="$HINT" timeout 15m bash live/built.sh
+      - name: Diagnostics
         if: always()
-        working-directory: repo
-        env:
-          NODE_OPTIONS: --max-old-space-size=8192
         run: |
-          git diff --exit-code -- src
-          pnpm build:ci-artifacts
-          git diff --exit-code -- src
-      - name: Core types
-        if: always()
-        working-directory: repo
-        run: node scripts/run-tsgo.mjs -p tsconfig.core.json --incremental --tsBuildInfoFile .artifacts/tsgo-cache/core.tsbuildinfo
+          sort live/shim.log | uniq -c | sort -rn | cut -c1-300 | head -40 || true
+          tail -30 live/gw.log | cut -c1-300 || true
