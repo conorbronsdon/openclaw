@@ -59,6 +59,14 @@ jobs:
           dir="$RUNNER_TEMP/registry/prepublish-plugin-registry"
           test -s "$dir/prepublish-plugin-registry.json"
           echo "OPENCLAW_PREPUBLISH_PLUGIN_REGISTRY_DIR=$dir" >> "$GITHUB_ENV"
+          version=$(node -p 'require("./package.json").version')
+          {
+            echo "OPENCLAW_DOCKER_E2E_SELECTED_SHA=$CANDIDATE"
+            echo "OPENCLAW_CURRENT_PACKAGE_VERSION=$version"
+            echo "OPENCLAW_CURRENT_PACKAGE_SHA256=$(sha256sum "$OPENCLAW_CURRENT_PACKAGE_TGZ" | cut -d' ' -f1)"
+            echo "OPENCLAW_PREPUBLISH_PLUGIN_REGISTRY_CANDIDATE_VERSION=$version"
+            echo "OPENCLAW_PREPUBLISH_PLUGIN_REGISTRY_MANIFEST_SHA256=$(sha256sum "$dir/prepublish-plugin-registry.json" | cut -d' ' -f1)"
+          } >> "$GITHUB_ENV"
           python3 .proof/instrument.py
           bash -n scripts/e2e/lib/upgrade-survivor/run.sh
           git diff --exit-code -- src/update src/gateway/call.ts src/gateway/call-options.ts
