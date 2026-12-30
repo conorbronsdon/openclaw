@@ -5,9 +5,41 @@ on:
 permissions:
   contents: read
 env:
-  CANDIDATE: c58cfd0f3db45d098b1ac87067ae025fa0a172d2
+  CANDIDATE: 51fc45d7859ac5f62e773e21de94478bee935022
   NODE_OPTIONS: --max-old-space-size=8192
 jobs:
+  cli:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - name: Run the full update CLI suite on Linux
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          npm install --global pnpm@12.15.0
+          pnpm install --frozen-lockfile --reporter=append-only
+          pnpm test src/update/cli.test.ts --maxWorkers=1
+      - name: Check Gateway call behavior
+        run: pnpm test src/gateway/call.test.ts --maxWorkers=1
+      - name: Check core production and the three affected test shards
+        env:
+          GOMEMLIMIT: 8GiB
+          GOMAXPROCS: "3"
+        run: |
+          set -euo pipefail
+          pnpm tsgo:core
+          for group in agents-tools gateway-root agents-sessions; do
+            node scripts/run-tsgo.mjs -p "test/tsconfig/tsconfig.core.test.$group.json"
+          done
   upgrade:
     strategy:
       fail-fast: false
