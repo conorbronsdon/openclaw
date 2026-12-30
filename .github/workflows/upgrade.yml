@@ -1,0 +1,50 @@
+name: Published update proof
+on:
+  push:
+    branches: [proof/update-226559]
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CANDIDATE: 711ceb2c0f82a4267f7410c70dd38d155695ccc6
+      NODE_OPTIONS: --max-old-space-size=8192
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - name: Check candidate and published release
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          baseline="$(npm view openclaw@latest version)"
+          [[ "$baseline" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "OPENCLAW_UPGRADE_SURVIVOR_BASELINE_SPEC=openclaw@$baseline" | tee -a "$GITHUB_ENV"
+          df -h .
+          docker version
+          npm install --global pnpm@12.15.0
+          pnpm install --frozen-lockfile --reporter=append-only
+      - name: Build full candidate tarball
+        run: |
+          set -euo pipefail
+          OPENCLAW_RUN_NODE_SKIP_DTS_BUILD=0 pnpm build
+          node scripts/package-openclaw-for-docker.mjs --skip-build --allow-unreleased-changelog --output-dir "$RUNNER_TEMP/package" --output-name openclaw-current.tgz
+          git diff --exit-code -- src/update
+          echo "OPENCLAW_CURRENT_PACKAGE_TGZ=$RUNNER_TEMP/package/openclaw-current.tgz" >> "$GITHUB_ENV"
+          df -h .
+      - name: Exercise published updater and authenticated restart
+        env:
+          OPENCLAW_DOCKER_ALL_LIVE_MODE: skip
+          OPENCLAW_DOCKER_ALL_PARALLELISM: "1"
+          OPENCLAW_DOCKER_E2E_ALLOW_UNRELEASED_CHANGELOG: "1"
+          OPENCLAW_UPGRADE_SURVIVOR_UPDATE_RESTART_MODE: auto-auth
+          OPENCLAW_UPGRADE_SURVIVOR_SCENARIOS: legacy-operator-state
+        run: pnpm test:docker:published-upgrade-survivor
