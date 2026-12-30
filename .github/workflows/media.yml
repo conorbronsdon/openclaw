@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 773a4c1c6d746c18a862aab866b899ba04eb82dc
+          ref: 609e96927c35a307f3b7677e22f72a6d4f8d380a
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -20,7 +20,7 @@ jobs:
       - name: Verify checkout and install locked dependencies
         run: |
           git rev-parse HEAD
-          test "$(git rev-parse HEAD)" = 773a4c1c6d746c18a862aab866b899ba04eb82dc
+          test "$(git rev-parse HEAD)" = 609e96927c35a307f3b7677e22f72a6d4f8d380a
           npm install --global pnpm@12.15.0
           pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only
       - name: Build OpenClaw packages and unified runtime
