@@ -1,23 +1,25 @@
 name: Doctor recovery proof (built CLI)
 on:
   push:
-    branches: [proof/doctor-235257-built]
+    branches: [proof/doctor-235257-built2]
 permissions:
   contents: read
 jobs:
   proof:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
         include:
           - side: base
-            revision: 74ca8fe3a5a66b06a94ac1480b7f60bf0554e190
-            hint: openclaw gateway restart
+            revision: e8f48675cdd1bb312befd489c36ce18fe0e6485d
+            restart: openclaw gateway restart
+            retry: openclaw doctor
           - side: head
-            revision: 78d9f6aaa6b905af97edc0db08486c125917bf39
-            hint: openclaw --profile default gateway restart
+            revision: bb7fc5e12a9f4ecb69becb7f85dfab9def25b096
+            restart: openclaw --profile default gateway restart
+            retry: openclaw --profile default doctor
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -48,14 +50,23 @@ jobs:
           git diff --exit-code -- src
       - name: Doctor against a loopback Gateway with service-manager fixtures
         env:
-          HINT: ${{ matrix.hint }}
+          RESTART: ${{ matrix.restart }}
+          RETRY: ${{ matrix.retry }}
         run: |
           test ! -e "$HOME/.openclaw"
+          echo "127.0.0.1 registry.npmjs.org" | sudo tee -a /etc/hosts
           mkdir -p run node/bin
           ln -s "$(command -v node)" node/bin/node
           sed -i "s|/opt/oc|$PWD|g" live/shim/* live/seed.mts live/diag.mts live/built.sh
           chmod +x live/shim/*
-          env -i PATH=/usr/bin:/bin H="$HOME" U="$(id -un)" XDG_RUNTIME_DIR="$PWD/run" HINT="$HINT" timeout 15m bash live/built.sh
+          env -i PATH=/usr/bin:/bin H="$HOME" U="$(id -un)" XDG_RUNTIME_DIR="$PWD/run" RESTART="$RESTART" RETRY="$RETRY" timeout 25m bash live/built.sh
+      - name: Focused tests
+        if: always() && matrix.side == 'head'
+        working-directory: repo
+        run: |
+          pnpm test src/commands/doctor-workspace-status.plugin-version-drift.test.ts --maxWorkers=1
+          pnpm test src/flows/doctor-health-contributions.test.ts --maxWorkers=1
+          pnpm exec oxfmt --check src/commands/doctor-workspace-status.plugin-version-drift.test.ts src/commands/doctor-workspace-status.ts src/flows/doctor-health-contributions-final.ts src/flows/doctor-health-contributions.test.ts
       - name: Diagnostics
         if: always()
         run: |
