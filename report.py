@@ -34,3 +34,5 @@ assert all(p['run']==run for p in polls)
 assert out['status'] in ('ok','succeeded')
 assert s['updateRestartMode']=='auto-auth' and s['installedVersion']!=s['candidate']['version']
 assert v.get('runningVersion')==s['installedVersion'] and v.get('versionMatch') and v.get('coreReady')
+assert any(r.get('method')=='update.run' and r.get('run')==run and r['event']=='reply' for r in rows)
+assert any(r.get('terminal') and r.get('run')==run for r in rows)

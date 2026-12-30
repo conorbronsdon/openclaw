@@ -30,6 +30,7 @@ marker = '  if [ "$selector_update" = "1" ]; then'
 assert text.count(marker)==1
 text = text.replace(marker,'''  if [ "$after_repair" = 1 ]; then
     update_args=(update --yes --json)
-    update_env+=(OPENCLAW_UPDATE_PACKAGE_SPEC=openclaw)
+    update_env+=(-u OPENCLAW_UPDATE_PACKAGE_SPEC)
+    update_env+=(OPENCLAW_UPGRADE_SURVIVOR_NPM_REGISTRY_CORE=1)
   elif [ "$selector_update" = "1" ]; then''')
 runner.write_text(text)
