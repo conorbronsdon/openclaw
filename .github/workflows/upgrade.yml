@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
-      CANDIDATE: 711ceb2c0f82a4267f7410c70dd38d155695ccc6
+      CANDIDATE: 13fce1d7793e33fc58fbe349fa2ac3a19453395f
       NODE_OPTIONS: --max-old-space-size=8192
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
