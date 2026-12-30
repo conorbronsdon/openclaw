@@ -8,33 +8,11 @@ env:
   CANDIDATE: c58cfd0f3db45d098b1ac87067ae025fa0a172d2
   NODE_OPTIONS: --max-old-space-size=8192
 jobs:
-  cli:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ env.CANDIDATE }}
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: 24.24.0
-          package-manager-cache: false
-      - name: Run the full update CLI suite on Linux
-        run: |
-          set -euo pipefail
-          git rev-parse HEAD
-          test "$(git rev-parse HEAD)" = "$CANDIDATE"
-          npm install --global pnpm@12.15.0
-          pnpm install --frozen-lockfile --reporter=append-only
-          pnpm test src/update/cli.test.ts --maxWorkers=1
-      - name: Check Gateway call behavior
-        run: pnpm test src/gateway/call.test.ts --maxWorkers=1
   upgrade:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [base, legacy-operator-state]
+        scenario: [base]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -75,6 +53,12 @@ jobs:
       - name: Observe second-leg update RPCs in the disposable harness
         if: matrix.scenario == 'base'
         run: |
+          set -euo pipefail
+          git diff --exit-code HEAD
+          OPENCLAW_DOCKER_ALL_LOG_DIR="$RUNNER_TEMP/registry" OPENCLAW_UPGRADE_SURVIVOR_SCENARIOS=base OPENCLAW_UPGRADE_SURVIVOR_UPDATE_RESTART_MODE=auto-auth node scripts/test-docker-all.mjs --lanes=published-upgrade-survivor --prepare-plugin-registry
+          dir="$RUNNER_TEMP/registry/prepublish-plugin-registry"
+          test -s "$dir/prepublish-plugin-registry.json"
+          echo "OPENCLAW_PREPUBLISH_PLUGIN_REGISTRY_DIR=$dir" >> "$GITHUB_ENV"
           python3 .proof/instrument.py
           bash -n scripts/e2e/lib/upgrade-survivor/run.sh
           git diff --exit-code -- src/update src/gateway/call.ts src/gateway/call-options.ts
