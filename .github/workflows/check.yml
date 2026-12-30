@@ -1,0 +1,34 @@
+name: Gateway documentation checks
+on:
+  push:
+    branches: [proof/docs-236197]
+permissions:
+  contents: read
+jobs:
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      HEAD_SHA: 7d67f264c4d73fe546395d8d29eb1f45b86ac2cc
+      NODE_OPTIONS: --max-old-space-size=8192
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with: { node-version: 24.24.0, package-manager-cache: false }
+      - name: Verify checkout and install frozen dependencies
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          npm install --global pnpm@12.15.0
+          pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only
+      - name: Check formatting, budgets, links, MDX and lint
+        run: |
+          pnpm format:docs:check
+          pnpm docs:budget
+          pnpm docs:check-links
+          pnpm docs:check-mdx
+          pnpm lint:docs
+          git diff --exit-code -- docs
