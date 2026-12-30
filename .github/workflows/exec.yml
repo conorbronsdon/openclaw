@@ -1,0 +1,50 @@
+name: Exec policy CLI proof
+on:
+  push:
+    branches: [proof/exec-235870]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        revision: [8f47cadf0a1c2c1da03de1d1a59943c909287836, 2011248b97e4df028be17741572e3b1420cc21fe]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.revision }}
+          path: cli
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - name: Install locked dependencies
+        working-directory: cli
+        run: |
+          git rev-parse HEAD
+          npm install --global pnpm@12.15.0
+          pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only
+      - name: Build CLI
+        working-directory: cli
+        env:
+          OPENCLAW_RUN_NODE_SKIP_DTS_BUILD: "1"
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: |
+          node scripts/prepare-protocol-validators.mjs
+          node --import ./scripts/tsx.mjs scripts/tsdown-build.mts --filter openclaw-packages --filter openclaw-unified
+          git diff --exit-code -- src
+      - name: Compare text and JSON with two local agents
+        working-directory: cli
+        run: python3 -I ../proof.py
+      - name: Focused regression tests
+        if: always() && matrix.revision == '2011248b97e4df028be17741572e3b1420cc21fe'
+        working-directory: cli
+        run: pnpm test src/cli/exec-policy-cli.test.ts --maxWorkers=1
+
