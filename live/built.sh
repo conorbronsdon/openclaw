@@ -1,5 +1,6 @@
 #!/bin/bash
 # Simulated: systemd (stand-in busctl/systemctl), the plugin install record, and the running version.
+# Doctor only inspects the service when HOME is the account's own home, so this uses the disposable runner's real one.
 set -euo pipefail
 export HOME=$H USER=$U LOGNAME=$U PATH=/opt/oc/live/shim:/opt/oc/node/bin:/usr/bin:/bin LANG=C.UTF-8 NO_COLOR=1
 cd /opt/oc/repo

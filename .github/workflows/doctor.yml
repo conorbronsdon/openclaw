@@ -50,11 +50,12 @@ jobs:
         env:
           HINT: ${{ matrix.hint }}
         run: |
-          mkdir -p acct/run node/bin
+          test ! -e "$HOME/.openclaw"
+          mkdir -p run node/bin
           ln -s "$(command -v node)" node/bin/node
           sed -i "s|/opt/oc|$PWD|g" live/shim/* live/seed.mts live/diag.mts live/built.sh
           chmod +x live/shim/*
-          env -i PATH=/usr/bin:/bin H="$PWD/acct" U="$(id -un)" XDG_RUNTIME_DIR="$PWD/acct/run" HINT="$HINT" timeout 15m bash live/built.sh
+          env -i PATH=/usr/bin:/bin H="$HOME" U="$(id -un)" XDG_RUNTIME_DIR="$PWD/run" HINT="$HINT" timeout 15m bash live/built.sh
       - name: Diagnostics
         if: always()
         run: |
