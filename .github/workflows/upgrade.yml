@@ -29,6 +29,10 @@ jobs:
           pnpm install --frozen-lockfile --reporter=append-only
           pnpm test src/update/cli.test.ts --maxWorkers=1
   upgrade:
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [base, legacy-operator-state]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -60,11 +64,26 @@ jobs:
           git diff --exit-code -- src/update
           echo "OPENCLAW_CURRENT_PACKAGE_TGZ=$RUNNER_TEMP/package/openclaw-current.tgz" >> "$GITHUB_ENV"
           df -h .
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: matrix.scenario == 'base'
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: .proof
+      - name: Observe second-leg update RPCs in the disposable harness
+        if: matrix.scenario == 'base'
+        run: |
+          python3 .proof/instrument.py
+          bash -n scripts/e2e/lib/upgrade-survivor/run.sh
+          git diff --exit-code -- src/update src/gateway/call.ts src/gateway/call-options.ts
       - name: Exercise published updater and authenticated restart
         env:
           OPENCLAW_DOCKER_ALL_LIVE_MODE: skip
           OPENCLAW_DOCKER_ALL_PARALLELISM: "1"
           OPENCLAW_DOCKER_E2E_ALLOW_UNRELEASED_CHANGELOG: "1"
           OPENCLAW_UPGRADE_SURVIVOR_UPDATE_RESTART_MODE: auto-auth
-          OPENCLAW_UPGRADE_SURVIVOR_SCENARIOS: legacy-operator-state
+          OPENCLAW_UPGRADE_SURVIVOR_SCENARIOS: ${{ matrix.scenario }}
         run: pnpm test:docker:published-upgrade-survivor
+      - name: Check second-leg connection counts and run identity
+        if: always() && matrix.scenario == 'base'
+        run: python3 .proof/report.py
