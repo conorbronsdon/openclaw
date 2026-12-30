@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  CANDIDATE: a74ad5fb9ec98105f90438f5911b27364b1c8743
+  CANDIDATE: c58cfd0f3db45d098b1ac87067ae025fa0a172d2
   NODE_OPTIONS: --max-old-space-size=8192
 jobs:
   cli:
@@ -28,6 +28,8 @@ jobs:
           npm install --global pnpm@12.15.0
           pnpm install --frozen-lockfile --reporter=append-only
           pnpm test src/update/cli.test.ts --maxWorkers=1
+      - name: Check Gateway call behavior
+        run: pnpm test src/gateway/call.test.ts --maxWorkers=1
   upgrade:
     strategy:
       fail-fast: false
