@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  CANDIDATE: ce0425b1595499205be7e114a90095427b51bab7
+  CANDIDATE: a74ad5fb9ec98105f90438f5911b27364b1c8743
   NODE_OPTIONS: --max-old-space-size=8192
 jobs:
   cli:
