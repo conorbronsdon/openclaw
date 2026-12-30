@@ -1,7 +1,7 @@
-name: Native Claude CLI account proof
+name: Native Claude CLI typecheck
 on:
   push:
-    branches: [proof/cli-native-236026-skill]
+    branches: [proof/cli-native-236026-types]
 permissions:
   contents: read
 jobs:
@@ -23,14 +23,13 @@ jobs:
           test "$(git rev-parse HEAD)" = f5286cb3a8547e11ecde42f482dd1c5b3178c1d2
           npm install --global pnpm@12.15.0
           pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only
-      - name: Build OpenClaw packages and unified runtime
+      - name: Check account selection and imported runtime types
         env:
-          OPENCLAW_RUN_NODE_SKIP_DTS_BUILD: "1"
-          NODE_OPTIONS: --max-old-space-size=8192
+          GOMAXPROCS: "4"
+          GOMEMLIMIT: 9500MiB
         run: |
           node scripts/prepare-protocol-validators.mjs
-          node --import ./scripts/tsx.mjs scripts/tsdown-build.mts --filter openclaw-packages --filter openclaw-unified
-          git diff --exit-code -- src
-      - name: Run model directive and runtime choice regressions
-        if: always()
-        run: pnpm test src/auto-reply/reply/directive-handling.model.test.ts src/agents/model-runtime-choice.native.test.ts extensions/anthropic/provider-discovery.test.ts extensions/anthropic/index.test.ts src/agents/model-catalog-decisions.test.ts src/agents/model-runtime-choice.test.ts src/agents/prepared-model-runtime.native-login.test.ts src/agents/cli-runner/prepare.test.ts --maxWorkers=1
+          cat > .account-types.json <<'JSON'
+          {"extends": "./tsconfig.json", "include": ["src/**/*.d.ts", "extensions/anthropic/index.test.ts", "extensions/anthropic/provider-discovery.test.ts", "extensions/anthropic/provider-discovery.ts", "src/agents/agent-auth-credential-modes.ts", "src/agents/agent-auth-credentials.ts", "src/agents/cli-runner/cli-backend-auth-policy.ts", "src/agents/cli-runner/prepare.test.ts", "src/agents/model-catalog-decisions.ts", "src/agents/model-runtime-choice.native.test.ts", "src/agents/model-runtime-choice.ts", "src/agents/prepared-model-runtime.catalog-auth.ts", "src/agents/prepared-model-runtime.catalog-contract.ts", "src/agents/prepared-model-runtime.native-login.test.ts", "src/agents/prepared-model-runtime.types.ts", "src/auto-reply/reply/directive-handling.model-selection.ts", "src/auto-reply/reply/directive-handling.model.test.ts", "src/plugins/provider-external-auth.types.ts", "src/agents/cli-runner/prepare.ts"]}
+          JSON
+          node_modules/.bin/tsc --noEmit --declaration false --declarationMap false -p .account-types.json
