@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      HEAD_SHA: bb70d8bc89f931ad8a1a0158c06e4931bb035c11
+      HEAD_SHA: e64c853081d83d828be9b71c3059796e55b6d95a
       NODE_OPTIONS: --max-old-space-size=8192
       CHECKOUT_BASE_SHA: a9aa862aa068083e7bbcaa6a27afb4226cfc3f43
     steps:
