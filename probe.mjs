@@ -7,6 +7,7 @@ import { resolveSandboxFsPreparation } from "./src/agents/sandbox/fs-paths.ts";
 import { createSandboxTestContext } from "./src/agents/sandbox/test-fixtures.ts";
 
 assert.equal(process.platform, "win32");
+const canonical = paths => paths.map(p => fs.realpathSync.native(p));
 try {
   for (const workspaceAccess of ["none", "rw", "ro"]) {
     const workspaceDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "skill-proof-")));
@@ -27,10 +28,10 @@ try {
       path.join(workspaceDir, ".agents", "skills"),
       ...(workspaceAccess === "rw" ? [path.join(skillsWorkspaceDir, "skills")] : []),
     ];
-    assert.deepEqual(created, workspaceAccess === "rw" ? [...sources, skillsWorkspaceDir] : sources);
-    assert.deepEqual(readOnlyWorkspaceSkillMounts.map(m => m.hostPath), sources);
+    assert.deepEqual(canonical(created), canonical(workspaceAccess === "rw" ? [...sources, skillsWorkspaceDir] : sources));
+    assert.deepEqual(canonical(readOnlyWorkspaceSkillMounts.map(m => m.hostPath)), canonical(sources));
     assert.deepEqual(retry, []);
-    console.log(JSON.stringify({workspaceAccess, created: created.map(p => path.relative(workspaceDir, p)),
+    console.log(JSON.stringify({workspaceAccess, created: canonical(created).map(p => path.relative(fs.realpathSync.native(workspaceDir), p)),
       overlays: readOnlyWorkspaceSkillMounts.map(m => m.containerPath), retry}));
   }
 } finally {
