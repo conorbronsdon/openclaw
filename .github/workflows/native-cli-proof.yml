@@ -1,0 +1,36 @@
+name: Native Claude CLI account proof
+on:
+  push:
+    branches: [proof/cli-native-236026-confirm]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: b9cf4030a108127ae606ae1b00458aff50443080
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - name: Verify checkout and install locked dependencies
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = b9cf4030a108127ae606ae1b00458aff50443080
+          npm install --global pnpm@12.15.0
+          pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only
+      - name: Build OpenClaw packages and unified runtime
+        env:
+          OPENCLAW_RUN_NODE_SKIP_DTS_BUILD: "1"
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: |
+          node scripts/prepare-protocol-validators.mjs
+          node --import ./scripts/tsx.mjs scripts/tsdown-build.mts --filter openclaw-packages --filter openclaw-unified
+          git diff --exit-code -- src
+      - name: Run model directive and runtime choice regressions
+        if: always()
+        run: pnpm test src/auto-reply/reply/directive-handling.model.test.ts src/agents/model-runtime-choice.native.test.ts extensions/anthropic/provider-discovery.test.ts extensions/anthropic/index.test.ts --maxWorkers=1
