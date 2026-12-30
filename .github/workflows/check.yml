@@ -9,8 +9,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      HEAD_SHA: f3c55023d3d6f30cf339fa3f3be85bf8291fab0e
+      HEAD_SHA: bb70d8bc89f931ad8a1a0158c06e4931bb035c11
       NODE_OPTIONS: --max-old-space-size=8192
+      CHECKOUT_BASE_SHA: a9aa862aa068083e7bbcaa6a27afb4226cfc3f43
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -22,12 +23,14 @@ jobs:
         run: |
           git rev-parse HEAD
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          git fetch --depth=1 --no-tags https://github.com/openclaw/openclaw.git "$CHECKOUT_BASE_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$CHECKOUT_BASE_SHA"
           npm install --global pnpm@12.15.0
           pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only
       - name: Check formatting, budgets, links, MDX and lint
         run: |
           pnpm format:docs:check
-          pnpm docs:budget
+          pnpm docs:budget --base "$CHECKOUT_BASE_SHA" --no-merge-base
           pnpm docs:check-links
           pnpm docs:check-mdx
           pnpm lint:docs
