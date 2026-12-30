@@ -12,8 +12,9 @@ mkdir -p "$HOME/.openclaw" "$HOME/.openclaw-work" "$HOME/.config/systemd/user"
 for d in .openclaw .openclaw-work; do
   echo '{"gateway":{"mode":"local","bind":"loopback","port":19555,"auth":{"mode":"token","token":"isolated-fixture-only"},"controlUi":{"enabled":false}},"plugins":{"allow":["whatsapp"],"entries":{"whatsapp":{"enabled":true}}}}' > "$HOME/$d/openclaw.json"
 done
-seed(){ PLUGIN_VERSION="$NEW" node --import ./scripts/tsx.mjs "$L/seed.mts"; }
-diag(){ node --import ./scripts/tsx.mjs "$L/diag.mts" "$@" 2>&1 | grep '^diag' || echo "diag $1 printed nothing"; }
+# The record and diagnostics always use the default profile; only the doctor command sees OPENCLAW_PROFILE.
+seed(){ env -u OPENCLAW_PROFILE PLUGIN_VERSION="$NEW" INSTALL_PATH="${1:-}" node --import ./scripts/tsx.mjs "$L/seed.mts"; }
+diag(){ env -u OPENCLAW_PROFILE node --import ./scripts/tsx.mjs "$L/diag.mts" "$@" 2>&1 | grep '^diag' || echo "diag $1 printed nothing"; }
 seed
 diag after-seed
 UNIT="$HOME/.config/systemd/user/openclaw-gateway.service"
@@ -35,7 +36,7 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
 check(){
   local label=$1 expected=$2 try rc; shift 2
   for try in 1 2 3 4 5; do
-    seed; diag "$label-$try-before"
+    if [ "$try" -le 2 ]; then seed; else seed "$PWD/extensions/whatsapp"; fi
     rc=0; oc "$@" doctor --lint --only core/doctor/workspace-status --json > "$L/$label.json" 2> "$L/$label.err" || rc=$?
     if node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const f=d.findings.find(x=>x.requirement==="plugin-version-gateway-restart");if(!f){console.log("no restart finding;",JSON.stringify(d.findings).slice(0,500));process.exit(3)}console.log("message:",f.message);console.log("fixHint:",f.fixHint);process.exit(f.fixHint===process.argv[2]?0:4)' "$L/$label.json" "$expected"; then
       echo "$label: exit $rc, attempt $try, as expected"; return 0
